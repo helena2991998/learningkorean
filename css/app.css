@@ -82,6 +82,7 @@ h1{font-size:clamp(32px,5vw,48px);line-height:1.05;letter-spacing:-.025em;margin
 .chip .k{font-family:var(--ko);font-weight:500}
 .chip[aria-selected=true],.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .levels .chip{min-width:52px}
+.chip[data-sub]{margin-left:4px}
 @media (max-width:760px){.tools{position:static}.chips{width:100%}}
 
 /* ---------- shelves ---------- */
@@ -115,6 +116,7 @@ h1{font-size:clamp(32px,5vw,48px);line-height:1.05;letter-spacing:-.025em;margin
 .cap{display:inline-flex;align-items:center;gap:6px;justify-self:start;font-size:12.5px;font-weight:600;padding:5px 9px;border-radius:8px;background:var(--bg2);color:var(--ink2);margin-top:4px}
 .cap::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
 .cap.ready{background:var(--green-soft);color:var(--green)}
+.cap.tagged{background:var(--teal-soft);color:var(--teal-ink)}
 .cap.none,.cap.err{background:var(--amber-soft);color:var(--amber)}
 .cap.checking::before{animation:pulse 1s infinite}
 @keyframes pulse{50%{opacity:.25}}

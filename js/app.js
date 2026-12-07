@@ -130,7 +130,7 @@ async function measureDurations() {
 }
 
 /* ---------------- màn khám phá ---------------- */
-const ui = { group: 'all', levels: new Set(), q: '' };
+const ui = { group: 'all', levels: new Set(), q: '', sub: false };
 const checking = new Set();
 let durDone = false;
 
@@ -144,6 +144,8 @@ function capInfo(id) {
   const k = checks[id];
   if (k && k.status === 'none') return { cls: 'none', text: 'Không có phụ đề Hàn' };
   if (k && k.status === 'error') return { cls: 'err', text: 'Chưa đọc được phụ đề', sub: k.msg };
+  const v = VIDEOS.find(x => x.id === id);
+  if (v && v.sub === 'tagged') return { cls: 'tagged', text: 'Kênh ghi có phụ đề Hàn', sub: (v.hint || '') + ' Web chưa kiểm tra.' };
   return { cls: '', text: 'Chưa kiểm tra phụ đề' };
 }
 
@@ -157,7 +159,7 @@ function cardHTML(v) {
       <div class="card-title" lang="ko">${esc(v.title)}</div>
       <div class="card-ch">${esc(m.author || v.channel)}</div>
       <span class="cap ${cap.cls}">${esc(cap.text)}</span>
-      ${cap.sub ? `<span class="cap-sub">${esc(cap.sub)}</span>` : (v.hint && !cap.cls ? `<span class="cap-sub">${esc(v.hint)}</span>` : '')}
+      ${cap.sub ? `<span class="cap-sub">${esc(cap.sub)}</span>` : ''}
       ${m.gone ? '<span class="cap err">Video không còn trên YouTube</span>' : ''}
     </div></button>`;
 }
@@ -169,6 +171,7 @@ function paintCard(id) {
 function matches(v) {
   if (ui.group !== 'all' && v.group !== ui.group) return false;
   if (ui.levels.size && !ui.levels.has(v.level)) return false;
+  if (ui.sub && !(v.sub === 'tagged' || isReady(v.id))) return false;
   if (ui.q) {
     const hay = (v.title + ' ' + v.channel + ' ' + (v.show || '') + ' ' + (v.why || '') + ' ' + ((meta[v.id] || {}).author || '')).toLowerCase();
     if (!ui.q.split(/\s+/).every(w => hay.includes(w))) return false;
@@ -180,13 +183,15 @@ function renderControls() {
   $('#groupTabs').innerHTML = [{ id: 'all', vi: 'Tất cả' }, ...GROUPS].map(g =>
     `<button class="chip" role="tab" type="button" data-g="${g.id}" aria-selected="${ui.group === g.id}">${g.ko ? `<span class="k" lang="ko">${esc(g.ko)}</span>` : esc(g.vi)}</button>`).join('');
   $('#levelChips').innerHTML = LEVELS.map(l =>
-    `<button class="chip" type="button" data-l="${l}" aria-pressed="${ui.levels.has(l)}">${l}</button>`).join('');
+    `<button class="chip" type="button" data-l="${l}" aria-pressed="${ui.levels.has(l)}">${l}</button>`).join('') +
+    `<button class="chip" type="button" data-sub="1" aria-pressed="${ui.sub}">Có phụ đề Hàn</button>`;
 }
 
 function renderShelves() {
   let any = false;
   $('#shelves').innerHTML = GROUPS.map(g => {
-    const list = VIDEOS.filter(v => v.group === g.id && matches(v));
+    const rank = v => isReady(v.id) ? 0 : v.sub === 'tagged' ? 1 : 2;
+    const list = VIDEOS.filter(v => v.group === g.id && matches(v)).sort((a, b) => rank(a) - rank(b));
     if (!list.length) return '';
     any = true;
     const ready = list.filter(v => isReady(v.id)).length;
@@ -208,14 +213,15 @@ function updateBoard() {
   const checked = VIDEOS.filter(v => isReady(v.id) || checks[v.id]).length;
   $('#boardSub').textContent = checked
     ? `Đã kiểm tra ${checked}/${VIDEOS.length} video. Chỉ tính video web đã đọc được phụ đề Hàn có mốc thời gian.`
-    : 'Chỉ tính video mà web đã đọc được phụ đề Hàn có mốc thời gian.';
+    : `${VIDEOS.filter(v => v.sub === 'tagged').length} video được kênh ghi là có phụ đề Hàn. Chỉ tính là sẵn sàng khi web đọc được phụ đề có mốc thời gian.`;
 }
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-g],[data-l],[data-scroll],.card,[data-close]');
+  const t = e.target.closest('[data-g],[data-l],[data-sub],[data-scroll],.card,[data-close]');
   if (!t) return;
   if (t.dataset.g) { ui.group = t.dataset.g; renderControls(); renderShelves(); }
   else if (t.dataset.l) { const l = t.dataset.l; ui.levels.has(l) ? ui.levels.delete(l) : ui.levels.add(l); renderControls(); renderShelves(); }
+  else if (t.dataset.sub) { ui.sub = !ui.sub; renderControls(); renderShelves(); }
   else if (t.dataset.scroll) { const r = document.getElementById(t.dataset.row); r.scrollBy({ left: +t.dataset.scroll * r.clientWidth * .85, behavior: 'smooth' }); }
   else if (t.classList.contains('card')) location.hash = 'xem-' + t.dataset.id;
   else if (t.hasAttribute('data-close')) closeSheet();

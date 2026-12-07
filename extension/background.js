@@ -57,7 +57,108 @@ async function getCaptions(videoId) {
       if (cues.length >= 3) return { ok: true, kind: want, lang: t.languageCode, cues, ...info };
     }
   }
+  // 4) Cách chắc chắn: mở video trong tab YouTube ẩn (tắt tiếng), để chính trình phát của YouTube
+  //    tải phụ đề Hàn, bắt lại đường dẫn phụ đề hợp lệ đó rồi tải nội dung.
+  try {
+    const r = await viaPlayerTab(videoId);
+    if (r && r.cues && r.cues.length >= 3) {
+      return { ok: true, kind: r.kind, lang: r.lang, cues: r.cues, ...info,
+        lengthSeconds: info.lengthSeconds || r.length, author: info.author || r.author };
+    }
+    if (r && r.reason === 'no-korean') return { ok: false, reason: 'no-korean', message: 'Video có phụ đề nhưng không có tiếng Hàn.', ...info };
+    if (r && r.reason === 'no-captions') return { ok: false, reason: 'no-captions', message: 'Video không có phụ đề nào trên YouTube.', ...info };
+  } catch (e) {
+    return { ok: false, reason: 'error', message: 'Không mở được tab YouTube ẩn: ' + (e && e.message || e), ...info };
+  }
   return { ok: false, reason: 'blocked', message: 'Có phụ đề Hàn nhưng YouTube không trả nội dung. Hãy mở video này một lần trên youtube.com rồi thử lại.', ...info };
+}
+
+// ---------- tab YouTube ẩn ----------
+let tabQueue = Promise.resolve();
+function viaPlayerTab(videoId) {
+  // chạy lần lượt từng video, không mở nhiều tab cùng lúc
+  const run = tabQueue.then(() => playerTabOnce(videoId));
+  tabQueue = run.catch(() => {});
+  return run;
+}
+
+async function playerTabOnce(videoId) {
+  const tab = await chrome.tabs.create({ url: 'about:blank', active: false });
+  const tabId = tab.id;
+  let listener;
+  const captured = new Promise(res => {
+    listener = d => {
+      if (d.tabId !== tabId) return;
+      let u; try { u = new URL(d.url); } catch (_) { return; }
+      const lang = u.searchParams.get('lang') || '';
+      if (/^ko/i.test(lang) && !u.searchParams.get('tlang')) res(d.url);
+    };
+    chrome.webRequest.onBeforeRequest.addListener(listener, { urls: ['https://www.youtube.com/api/timedtext*'], tabId });
+  });
+  const timeout = ms => new Promise(res => setTimeout(() => res(null), ms));
+  try {
+    await chrome.tabs.update(tabId, { muted: true, url: `https://www.youtube.com/watch?v=${videoId}&hl=ko` });
+    await waitComplete(tabId, 20000);
+    const [{ result: pick } = {}] = await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: enableKoreanCaptions });
+    if (!pick || pick.reason) return pick || { reason: 'error' };
+    let url = await Promise.race([captured, timeout(8000)]);
+    if (!url) {
+      // trình phát chưa tải phụ đề: bấm nút phụ đề (CC) trên trình phát rồi chờ thêm
+      await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: clickCaptionButton });
+      url = await Promise.race([captured, timeout(10000)]);
+    }
+    if (!url) return { reason: 'blocked' };
+    const cues = await downloadTrack(url);
+    return { cues, kind: pick.kind, lang: pick.lang, length: pick.length, author: pick.author };
+  } finally {
+    chrome.webRequest.onBeforeRequest.removeListener(listener);
+    chrome.tabs.remove(tabId).catch(() => {});
+  }
+}
+
+function waitComplete(tabId, ms) {
+  return new Promise(res => {
+    const done = () => { chrome.tabs.onUpdated.removeListener(on); clearTimeout(t); res(); };
+    const on = (id, info) => { if (id === tabId && info.status === 'complete') done(); };
+    const t = setTimeout(done, ms);
+    chrome.tabs.onUpdated.addListener(on);
+  });
+}
+
+// Chạy bên trong trang youtube.com (MAIN world): bật phụ đề Hàn trên trình phát.
+async function enableKoreanCaptions() {
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  let p;
+  for (let i = 0; i < 80; i++) {
+    p = document.getElementById('movie_player');
+    if (p && p.getPlayerResponse && p.getPlayerResponse()) break;
+    await wait(250);
+  }
+  if (!p || !p.getPlayerResponse) return { reason: 'error' };
+  const pr = p.getPlayerResponse() || {};
+  const tracks = (pr.captions && pr.captions.playerCaptionsTracklistRenderer && pr.captions.playerCaptionsTracklistRenderer.captionTracks) || [];
+  if (!tracks.length) return { reason: 'no-captions' };
+  const ko = tracks.filter(t => /^ko/i.test(t.languageCode || ''));
+  if (!ko.length) return { reason: 'no-korean' };
+  const t = ko.find(x => x.kind !== 'asr') || ko[0];
+  try { p.mute(); } catch (_) {}
+  try { p.playVideo(); } catch (_) {}
+  try { p.loadModule('captions'); } catch (_) {}
+  await wait(1200);
+  try {
+    const list = p.getOption('captions', 'tracklist') || [];
+    const m = list.find(x => x.languageCode === t.languageCode && (x.kind || '') === (t.kind || '')) || list.find(x => /^ko/i.test(x.languageCode || ''));
+    p.setOption('captions', 'track', m || { languageCode: t.languageCode, kind: t.kind });
+  } catch (_) {}
+  const vd = pr.videoDetails || {};
+  return { kind: t.kind === 'asr' ? 'asr' : 'manual', lang: t.languageCode, length: +vd.lengthSeconds || undefined, author: vd.author };
+}
+
+function clickCaptionButton() {
+  const b = document.querySelector('.ytp-subtitles-button');
+  if (b && b.getAttribute('aria-pressed') !== 'true') b.click();
+  const p = document.getElementById('movie_player');
+  try { p && p.playVideo && p.playVideo(); } catch (_) {}
 }
 
 function tracksOf(resp) {

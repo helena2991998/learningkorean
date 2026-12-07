@@ -50,7 +50,7 @@ function askExt(videoId) {
     const reqId = ++ext.seq;
     ext.pending.set(reqId, res);
     window.postMessage({ source: 'nghehan-app', type: 'getCaptions', reqId, videoId }, location.origin);
-    setTimeout(() => { if (ext.pending.has(reqId)) { ext.pending.delete(reqId); res({ ok: false, reason: 'timeout', message: 'Tiện ích không trả lời sau 45 giây.' }); } }, 45000);
+    setTimeout(() => { if (ext.pending.has(reqId)) { ext.pending.delete(reqId); res({ ok: false, reason: 'timeout', message: 'Tiện ích không trả lời sau 60 giây.' }); } }, 60000);
   });
 }
 window.postMessage({ source: 'nghehan-app', type: 'ping' }, location.origin);
@@ -232,8 +232,11 @@ $('#checkAll').addEventListener('click', async () => {
   if (!ext.on) return openSheet();
   const b = $('#checkAll'); b.disabled = true;
   let ok = 0;
-  for (const [i, v] of VIDEOS.entries()) {
-    b.textContent = `Đang kiểm tra ${i + 1}/${VIDEOS.length}…`;
+  const todo = VIDEOS.filter(v => !isReady(v.id));
+  ok = VIDEOS.length - todo.length;
+  toast('Tiện ích sẽ mở từng video trong tab YouTube ẩn, tắt tiếng. Bạn cứ để yên cho đến khi xong.');
+  for (const [i, v] of todo.entries()) {
+    b.textContent = `Đang kiểm tra ${i + 1}/${todo.length}…`;
     const r = await checkVideo(v.id, { quiet: true });
     if (r && r.ok) ok++;
   }

@@ -1,11 +1,18 @@
 {
   "manifest_version": 3,
   "name": "Nghe Hàn – Phụ đề",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Đọc phụ đề tiếng Hàn có mốc thời gian từ YouTube và đưa vào web Nghe Hàn của bạn.",
-  "icons": { "48": "icon48.png", "128": "icon128.png" },
-  "host_permissions": ["https://www.youtube.com/*"],
-  "background": { "service_worker": "background.js" },
+  "icons": {
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "host_permissions": [
+    "https://www.youtube.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "content_scripts": [
     {
       "matches": [
@@ -13,8 +20,15 @@
         "http://localhost/*",
         "http://127.0.0.1/*"
       ],
-      "js": ["content.js"],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_start"
     }
+  ],
+  "permissions": [
+    "webRequest",
+    "scripting",
+    "tabs"
   ]
 }

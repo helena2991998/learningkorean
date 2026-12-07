@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Nghe Hàn · Luyện nghe tiếng Hàn qua YouTube</title>
+<meta name="description" content="Web cá nhân luyện nghe tiếng Hàn trình độ B2–C1 qua video YouTube, giao diện tiếng Việt.">
+<meta name="theme-color" content="#0d5c63" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b1113" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Nghe Hàn">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+<!-- ========== MÀN KHÁM PHÁ ========== -->
+<div id="explore" class="screen">
+  <header class="top">
+    <div class="wrap top-in">
+      <a class="brand" href="#" aria-label="Nghe Hàn – trang chủ">
+        <svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="13" fill="var(--teal)"/><path d="M14 15h20M14 15v18h20" stroke="#fff" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="35.5" cy="13" r="3.4" fill="var(--red)"/></svg>
+        <span><b>Nghe Hàn</b><small>듣기 연습 · B2–C1</small></span>
+      </a>
+      <button class="ext-pill" id="extPill" type="button" aria-haspopup="dialog">
+        <i class="dot"></i><span id="extPillText">Đang tìm tiện ích…</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="intro">
+      <div>
+        <h1>Khám phá video</h1>
+        <p class="lead">Video YouTube thật, lời nói gốc tiếng Hàn, chọn sẵn cho trình độ B2–C1. Chạm vào một video để xem ngay trong web.</p>
+      </div>
+      <div class="board" id="board" aria-live="polite">
+        <div class="board-num"><b id="readyCount">0</b><span>/ <span id="totalCount">0</span></span></div>
+        <div class="board-txt">
+          <strong>video sẵn sàng luyện nghe</strong>
+          <span id="boardSub">Chỉ tính video mà web đã đọc được phụ đề Hàn có mốc thời gian.</span>
+          <button class="btn primary" id="checkAll" type="button">Kiểm tra phụ đề tất cả</button>
+        </div>
+      </div>
+    </section>
+
+    <div class="tools">
+      <label class="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+        <input id="q" type="search" placeholder="Tìm tiêu đề, kênh, chủ đề…" autocomplete="off">
+      </label>
+      <div class="chips" role="tablist" aria-label="Nhóm video" id="groupTabs"></div>
+      <div class="chips levels" aria-label="Trình độ" id="levelChips"></div>
+    </div>
+
+    <div id="shelves"></div>
+    <p class="empty" id="empty" hidden>Không có video khớp bộ lọc. Thử bỏ bớt điều kiện tìm kiếm.</p>
+
+    <footer class="foot">
+      <p>Trình độ là <b>ước tính</b> theo tốc độ nói, độ trừu tượng và từ vựng. Thời lượng và tên kênh được web đọc trực tiếp từ YouTube.</p>
+    </footer>
+  </main>
+</div>
+
+<!-- ========== MÀN XEM VIDEO ========== -->
+<div id="watch" class="screen" hidden>
+  <div class="wbar">
+    <button class="icon-btn" id="back" type="button" aria-label="Quay lại">
+      <svg viewBox="0 0 24 24"><path d="M15 5 8 12l7 7"/></svg>
+    </button>
+    <div class="wbar-title"><b id="wTitle"></b><span id="wChannel"></span></div>
+  </div>
+  <div class="wlayout">
+    <div class="wleft">
+      <div class="player-box"><div id="player"></div></div>
+      <div class="wmeta">
+        <div class="tags" id="wTags"></div>
+        <p class="why" id="wWhy"></p>
+      </div>
+    </div>
+    <section class="wright" aria-label="Phụ đề">
+      <div class="cap-head">
+        <div>
+          <h2>Phụ đề tiếng Hàn</h2>
+          <p id="capState">—</p>
+        </div>
+        <label class="switch"><input type="checkbox" id="syncOn" checked><span></span>Đồng bộ</label>
+      </div>
+      <ol class="cues" id="cues"></ol>
+      <div class="cap-empty" id="capEmpty" hidden></div>
+      <div class="wctl">
+        <button class="ctl" id="prevCue" type="button"><svg viewBox="0 0 24 24"><path d="M6 5v14M18 6l-9 6 9 6z"/></svg>Câu trước</button>
+        <button class="ctl" id="loopCue" type="button" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M17 3l3 3-3 3M20 6H8a4 4 0 0 0-4 4v1M7 21l-3-3 3-3M4 18h12a4 4 0 0 0 4-4v-1"/></svg>Lặp câu</button>
+        <button class="ctl" id="nextCue" type="button"><svg viewBox="0 0 24 24"><path d="M18 5v14M6 6l9 6-9 6z"/></svg>Câu sau</button>
+        <label class="ctl file"><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>File phụ đề<input type="file" id="capFile" accept=".vtt,.srt,text/vtt"></label>
+      </div>
+    </section>
+  </div>
+</div>
+
+<!-- ========== HỘP HƯỚNG DẪN TIỆN ÍCH ========== -->
+<div class="sheet" id="extSheet" hidden role="dialog" aria-modal="true" aria-labelledby="extSheetTitle">
+  <div class="sheet-card">
+    <button class="icon-btn close" type="button" data-close aria-label="Đóng"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    <h2 id="extSheetTitle">Tiện ích đọc phụ đề</h2>
+    <p>YouTube không cho trang web bên ngoài lấy phụ đề. Tiện ích <b>Nghe Hàn – Phụ đề</b> chạy trong Chrome trên Mac của bạn, lấy phụ đề Hàn có mốc thời gian rồi đưa vào web. Phụ đề chỉ lưu trong trình duyệt của bạn.</p>
+    <ol class="steps">
+      <li>Tải thư mục <b>extension</b>: trên GitHub mở kho <b>learningkorean</b> → nút <b>Code</b> → <b>Download ZIP</b>, rồi giải nén.</li>
+      <li>Trong Chrome, gõ <code>chrome://extensions</code> vào thanh địa chỉ.</li>
+      <li>Bật <b>Developer mode</b> (góc trên bên phải).</li>
+      <li>Bấm <b>Load unpacked</b> và chọn thư mục <b>extension</b> trong kho vừa giải nén.</li>
+      <li>Tải lại trang này. Nút ở góc trên sẽ chuyển sang <b>Tiện ích đã bật</b>.</li>
+    </ol>
+    <p class="muted">Trên điện thoại chưa dùng được tiện ích. Bạn vẫn xem video được, và có thể nạp file phụ đề <code>.vtt</code>/<code>.srt</code> ở màn xem video.</p>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script src="js/videos.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

@@ -23,16 +23,29 @@ function hasCaps(id) {
   return !!(c && Array.isArray(c.cues) && c.cues.length >= 3 && c.cues.every(x => Number.isFinite(x.s)));
 }
 // Phụ đề phủ tới đâu so với thời lượng video (0..1). Không biết thời lượng thì coi như đủ.
+// Tỉ lệ thời lượng thực sự có phụ đề: mỗi câu tính tối đa 10 giây, cộng lại rồi chia thời lượng.
 function capCover(id) {
   const c = getCaps(id); if (!c || !c.cues || !c.cues.length) return 0;
   const len = (meta[id] && meta[id].dur) || c.len;
   if (!len) return 1;
-  const last = c.cues[c.cues.length - 1];
-  return Math.min(1, (last.e || last.s) / len);
+  let sum = 0;
+  c.cues.forEach((q, i) => {
+    const next = c.cues[i + 1] ? c.cues[i + 1].s : len;
+    sum += Math.max(0, Math.min(next - q.s, (q.e && q.e > q.s ? q.e - q.s : 4) + 2, 10));
+  });
+  return Math.min(1, sum / len);
 }
 const capEnd = id => { const c = getCaps(id), l = c.cues[c.cues.length - 1]; return l.e || l.s; };
-// Sẵn sàng = đọc được phụ đề Hàn có mốc thời gian, phủ ít nhất 85% thời lượng video.
-function isReady(id) { return hasCaps(id) && capCover(id) >= 0.85; }
+// Sẵn sàng = đọc được phụ đề Hàn có mốc thời gian, chạy tới gần cuối video (≥ 85%),
+// không có khoảng trống quá 2 phút, và trung bình ít nhất 1 câu mỗi 12 giây.
+function isReady(id) {
+  if (!hasCaps(id)) return false;
+  const c = getCaps(id), len = (meta[id] && meta[id].dur) || c.len;
+  if (!len) return true;
+  let gap = c.cues[0].s, end = 0;
+  for (const q of c.cues) { gap = Math.max(gap, q.s - end); end = Math.max(end, q.e && q.e > q.s ? q.e : q.s + 3); }
+  return end >= len * 0.85 && gap <= 120 && c.cues.length >= len / 12;
+}
 
 /* ---------------- tiện ích ---------------- */
 const fmt = sec => {
@@ -81,13 +94,13 @@ async function checkVideo(id, { quiet } = {}) {
   checking.delete(id);
   if (r && r.ok && Array.isArray(r.cues) && r.cues.length >= 3) {
     const cues = r.cues.filter(c => Number.isFinite(c.s) && c.t && c.t.trim());
-    store.set('cap.' + id, { kind: r.kind, lang: r.lang, source: 'youtube', cues, len: r.lengthSeconds ? +r.lengthSeconds : undefined, method: r.method, parts: r.parts, at: Date.now() }) ||
+    store.set('cap.' + id, { kind: r.kind, lang: r.lang, source: 'youtube', cues, len: r.lengthSeconds ? +r.lengthSeconds : undefined, method: r.method, parts: r.parts, debug: r.debug, at: Date.now() }) ||
       (!quiet && toast('Bộ nhớ trình duyệt đầy, chưa lưu được phụ đề.'));
     delete checks[id];
     meta[id] = Object.assign(meta[id] || {}, r.lengthSeconds ? { dur: +r.lengthSeconds } : {}, r.author ? { author: r.author } : {});
     saveMeta();
   } else {
-    checks[id] = { status: r && r.reason === 'no-korean' ? 'none' : 'error', msg: (r && r.message) || 'Không đọc được phụ đề.', at: Date.now() };
+    checks[id] = { status: r && r.reason === 'no-korean' ? 'none' : 'error', msg: (r && r.message) || 'Không đọc được phụ đề.', debug: r && r.debug, at: Date.now() };
   }
   saveChecks(); paintCard(id); updateBoard();
   if (current === id) loadCaptionsIntoWatch();
@@ -154,7 +167,7 @@ function capInfo(id) {
   };
   if (hasCaps(id)) {
     const len = (meta[id] && meta[id].dur) || c.len;
-    return { cls: 'err', text: 'Phụ đề chưa đủ', sub: 'Mới đọc được đến ' + ts(capEnd(id)) + (len ? ' / ' + fmt(len) : '') + '. Bấm vào video để đọc lại.' };
+    return { cls: 'err', text: 'Phụ đề chưa đủ', sub: c.cues.length + ' câu, phủ khoảng ' + Math.round(capCover(id) * 100) + '% video. Bấm vào video để đọc lại.' };
   }
   const k = checks[id];
   if (k && k.status === 'none') return { cls: 'none', text: 'Không có phụ đề Hàn' };
@@ -311,9 +324,9 @@ function loadCaptionsIntoWatch() {
   if (hasCaps(id)) {
     cues = c.cues;
     $('#capState').textContent = (c.source === 'file' ? 'Từ file bạn nạp' : c.kind === 'manual' ? 'Do kênh đăng' : 'Tự động của YouTube') + ' · ' + cues.length + ' câu' +
-      (isReady(id) ? '' : ' · chỉ đến ' + ts(capEnd(id)));
+      (isReady(id) ? '' : ' · mới phủ khoảng ' + Math.round(capCover(id) * 100) + '%');
     list.innerHTML = cues.map((q, i) => `<li class="cue" data-i="${i}"><time>${ts(q.s)}</time><p lang="ko">${esc(q.t)}</p></li>`).join('');
-    if (!isReady(id) && ext.on) list.insertAdjacentHTML('beforeend', '<li class="cue-more"><p>Phụ đề mới đọc được đến ' + ts(capEnd(id)) + '.</p><button class="btn" type="button" id="reCheck">Đọc lại toàn bộ phụ đề</button></li>');
+    if (!isReady(id) && ext.on) list.insertAdjacentHTML('beforeend', '<li class="cue-more"><p>Phụ đề chưa đủ: ' + cues.length + ' câu, phủ khoảng ' + Math.round(capCover(id) * 100) + '% video.</p><button class="btn" type="button" id="reCheck">Đọc lại toàn bộ phụ đề</button>' + debugHTML(c.debug, c.method) + '</li>');
     const rb = $('#reCheck'); if (rb) rb.onclick = () => { rb.disabled = true; rb.textContent = 'Đang đọc lại…'; checkVideo(id); };
     list.hidden = false; empty.hidden = true;
   } else {
@@ -323,11 +336,23 @@ function loadCaptionsIntoWatch() {
     empty.innerHTML = ext.on
       ? `<p>${k ? esc(k.msg) : 'Web chưa đọc phụ đề Hàn của video này.'}</p><button class="btn" type="button" id="checkOne">Đọc phụ đề Hàn</button>`
       : `<p>Video vẫn phát bình thường. Để hiện phụ đề Hàn có mốc thời gian, hãy cài tiện ích trên Chrome của Mac, hoặc nạp file <b>.vtt / .srt</b> bằng nút bên dưới.</p><button class="btn" type="button" id="howExt">Cách cài tiện ích</button>`;
+    if (k && k.debug) empty.insertAdjacentHTML('beforeend', debugHTML(k.debug));
     const b1 = $('#checkOne'), b2 = $('#howExt');
     if (b1) b1.onclick = () => { b1.disabled = true; b1.textContent = 'Đang đọc…'; checkVideo(id); };
     if (b2) b2.onclick = openSheet;
   }
 }
+
+// Thông tin kỹ thuật để gửi cho người sửa web khi phụ đề vẫn thiếu
+function debugHTML(d, method) {
+  if (!d) return '';
+  const txt = 'Nghe Hàn debug · video ' + current + ' · ' + JSON.stringify(Object.assign({ via: method }, d));
+  return '<details class="dbg"><summary>Chi tiết kỹ thuật</summary><code>' + esc(txt) + '</code><button class="btn" type="button" data-copy="' + esc(txt) + '">Sao chép</button></details>';
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-copy]'); if (!b) return;
+  navigator.clipboard.writeText(b.dataset.copy).then(() => toast('Đã sao chép.'), () => toast('Không sao chép được, hãy bôi đen để chép.'));
+});
 
 function findCue(t) {
   let lo = 0, hi = cues.length - 1, ans = -1;

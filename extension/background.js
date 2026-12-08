@@ -60,18 +60,20 @@ async function getCaptions(videoId) {
       const t = list.find(x => isKo(x) && (want === 'asr' ? isAsr(x) : !isAsr(x)));
       if (!t) continue;
       consider({ cues: await downloadTrack(t.baseUrl), kind: want, lang: t.languageCode, method: 'direct' });
-      if (best && best.cover >= 0.9) break;
+      if (best && best.cover >= 0.6) break;
     }
-    if (best && best.cover >= 0.9) break;
+    if (best && best.cover >= 0.6) break;
   }
 
   // 4) Cách chắc chắn: mở video trong tab YouTube ẩn (tắt tiếng), bật phụ đề Hàn trên trình phát,
   //    tua qua nhiều điểm để YouTube tải hết các đoạn phụ đề, rồi ghép lại.
-  if (!best || best.cover < 0.9) {
+  let tabDebug;
+  if (!best || best.cover < 0.6) {
     try {
       const r = await viaPlayerTab(videoId, info.lengthSeconds);
       if (r && r.reason === 'no-korean' && !best) return { ok: false, reason: 'no-korean', message: 'Video có phụ đề nhưng không có tiếng Hàn.', ...info };
       if (r && r.reason === 'no-captions' && !best) return { ok: false, reason: 'no-captions', message: 'Video không có phụ đề nào trên YouTube.', ...info };
+      tabDebug = r && r.debug;
       if (r && r.cues) { r.method = 'player'; consider(r); }
       if (r && !info.lengthSeconds) info.lengthSeconds = r.length;
       if (r && !info.author) info.author = r.author;
@@ -81,15 +83,31 @@ async function getCaptions(videoId) {
   }
   if (best) {
     return { ok: true, kind: best.kind, lang: best.lang, cues: best.cues, ...info,
-      cover: best.cover, method: best.method, parts: best.parts || 1 };
+      cover: best.cover, method: best.method, parts: best.parts || 1, debug: best.debug };
   }
-  return { ok: false, reason: 'blocked', message: 'Có phụ đề Hàn nhưng YouTube không trả nội dung. Hãy mở video này một lần trên youtube.com rồi thử lại.', ...info };
+  return { ok: false, reason: 'blocked', message: 'Có phụ đề Hàn nhưng YouTube không trả nội dung. Hãy mở video này một lần trên youtube.com rồi thử lại.', ...info, debug: tabDebug };
 }
 
+// Tỉ lệ thời lượng video thực sự có phụ đề (mỗi câu tính tối đa 10 giây), 0..1.
 function coverage(cues, len) {
-  if (!len || !cues.length) return cues.length ? 1 : 0;
-  const last = cues[cues.length - 1];
-  return Math.min(1, (last.e || last.s) / len);
+  if (!cues.length) return 0;
+  if (!len) return 1;
+  let sum = 0;
+  for (let i = 0; i < cues.length; i++) {
+    const c = cues[i], next = cues[i + 1] ? cues[i + 1].s : len;
+    sum += Math.max(0, Math.min(next - c.s, (c.e && c.e > c.s ? c.e - c.s : 4) + 2, 10));
+  }
+  return Math.min(1, sum / len);
+}
+// Khoảng trống đầu tiên dài hơn 20 giây chưa được thử.
+function firstGap(cues, len, probed) {
+  let end = 0;
+  for (const c of cues) {
+    if (c.s - end > 20 && !probed.has(Math.round(end))) return end;
+    end = Math.max(end, c.e && c.e > c.s ? c.e : c.s + 3);
+  }
+  if (len && len - end > 20 && !probed.has(Math.round(end))) return end;
+  return null;
 }
 
 function mergeCues(lists) {
@@ -132,41 +150,53 @@ async function playerTabOnce(videoId, len) {
   try {
     await chrome.tabs.update(tabId, { muted: true, url: `https://www.youtube.com/watch?v=${videoId}&hl=ko` });
     await waitComplete(tabId, 20000);
+    const debug = {};
+    // A) Bảng "Lời thoại" (transcript) của YouTube: trả cả bài trong một lần
+    const [{ result: tr } = {}] = await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: getTranscriptFull });
+    debug.transcript = tr ? (tr.err || (tr.cues ? tr.cues.length + ' câu' : '?')) : 'không chạy';
+    const length0 = len || (tr && tr.length);
+    if (tr && tr.cues && tr.cues.length >= 3 && coverage(tr.cues, length0) >= 0.6) {
+      return { cues: tr.cues, kind: tr.kind, lang: 'ko', length: length0, author: tr.author, parts: 1, debug: { ...debug, method: 'transcript' } };
+    }
+
+    // B) Bật phụ đề Hàn trên trình phát và gom các đoạn phụ đề trình phát tải về
     const [{ result: pick } = {}] = await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: enableKoreanCaptions });
-    if (!pick || pick.reason) return pick || { reason: 'error' };
+    if (!pick || pick.reason) return Object.assign(pick || { reason: 'error' }, { debug });
     let got = await Promise.race([firstSeen, sleep(8000)]);
     if (!got) {
-      // trình phát chưa tải phụ đề: bấm nút phụ đề (CC) trên trình phát rồi chờ thêm
       await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: clickCaptionButton });
       got = await Promise.race([firstSeen, sleep(10000)]);
     }
-    if (!got) return { reason: 'blocked', length: pick.length, author: pick.author };
-
-    const length = len || pick.length;
+    const length = len || pick.length || length0;
     const lists = [];
+    if (tr && tr.cues && tr.cues.length) lists.push(tr.cues);
+    if (!got && !lists.length) return { reason: 'blocked', length, author: pick.author, debug };
+    const done = new Set();
     const grab = async () => {
       for (const u of urls) {
-        if (grab.done.has(u)) continue;
-        grab.done.add(u);
+        if (done.has(u)) continue;
+        done.add(u);
         lists.push(await downloadTrack(u));
         const su = stripRange(u);
         if (su !== u) lists.push(await downloadTrack(su));
       }
-      return coverage(mergeCues(lists), length);
     };
-    grab.done = new Set();
-    let cover = await grab();
-    // Nếu chưa phủ hết: tua tới các điểm khác nhau để trình phát tải thêm các đoạn phụ đề
-    if (cover < 0.9 && length) {
-      for (const frac of [0.15, 0.3, 0.45, 0.6, 0.75, 0.9, 0.98]) {
-        if ((cover) >= 0.95) break;
-        await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: seekFrac, args: [frac] });
-        await sleep(1800);
-        cover = await grab();
-      }
+    await grab();
+    // Tua vào từng khoảng trống của phụ đề để trình phát tải đoạn đó, tối đa 4 phút mỗi video
+    const probed = new Set(), deadline = Date.now() + 240000;
+    let probes = 0;
+    while (length && Date.now() < deadline) {
+      const g = firstGap(mergeCues(lists), length, probed);
+      if (g == null) break;
+      probed.add(Math.round(g)); probes++;
+      await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: seekSec, args: [g + 1] });
+      await sleep(1500);
+      await grab();
     }
     const cues = mergeCues(lists);
-    return { cues, kind: pick.kind, lang: pick.lang, length, author: pick.author, parts: urls.size };
+    Object.assign(debug, { method: 'captions', urls: urls.size, probes, cues: cues.length,
+      params: [...urls].slice(0, 2).map(u => { try { return [...new URL(u).searchParams.keys()].join(','); } catch (_) { return '?'; } }) });
+    return { cues, kind: pick.kind, lang: pick.lang, length, author: pick.author, parts: urls.size, debug };
   } finally {
     chrome.webRequest.onBeforeRequest.removeListener(listener);
     chrome.tabs.remove(tabId).catch(() => {});
@@ -182,10 +212,72 @@ function stripRange(u) {
   } catch (_) { return u; }
 }
 
-function seekFrac(frac) {
+function seekSec(sec) {
   const p = document.getElementById('movie_player');
-  if (!p || !p.getDuration) return;
-  try { p.seekTo(p.getDuration() * frac, true); p.playVideo(); } catch (_) {}
+  if (!p || !p.seekTo) return;
+  try { p.seekTo(sec, true); p.playVideo(); } catch (_) {}
+}
+
+// Chạy bên trong trang youtube.com (MAIN world): đọc bảng "Lời thoại" (transcript) đầy đủ.
+async function getTranscriptFull() {
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  for (let i = 0; i < 40 && !(window.ytInitialData && window.ytcfg && window.ytcfg.get); i++) await wait(250);
+  if (!window.ytcfg || !window.ytcfg.get) return { err: 'không có ytcfg' };
+  const find = (o, key, d = 0) => {
+    if (!o || typeof o !== 'object' || d > 45) return null;
+    if (o[key]) return o[key];
+    for (const k in o) { const r = find(o[k], key, d + 1); if (r) return r; }
+    return null;
+  };
+  const p = document.getElementById('movie_player');
+  const pr = (p && p.getPlayerResponse && p.getPlayerResponse()) || window.ytInitialPlayerResponse || {};
+  const vd = pr.videoDetails || {};
+  const tracks = (pr.captions && pr.captions.playerCaptionsTracklistRenderer && pr.captions.playerCaptionsTracklistRenderer.captionTracks) || [];
+  const ep = find(window.ytInitialData, 'getTranscriptEndpoint');
+  if (!ep || !ep.params) return { err: 'video không có bảng lời thoại', length: +vd.lengthSeconds || undefined, author: vd.author };
+  const cfg = window.ytcfg;
+  const headers = { 'Content-Type': 'application/json', 'X-Youtube-Client-Name': '1',
+    'X-Youtube-Client-Version': cfg.get('INNERTUBE_CLIENT_VERSION'), 'X-Origin': location.origin };
+  const sap = (document.cookie.match(/(?:^|;\s*)(?:SAPISID|__Secure-3PAPISID)=([^;]+)/) || [])[1];
+  if (sap) {
+    const ts = Math.floor(Date.now() / 1000);
+    const buf = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(ts + ' ' + sap + ' ' + location.origin));
+    headers.Authorization = 'SAPISIDHASH ' + ts + '_' + [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  const call = async params => {
+    const r = await fetch('/youtubei/v1/get_transcript?prettyPrint=false&key=' + cfg.get('INNERTUBE_API_KEY'), {
+      method: 'POST', credentials: 'include', headers, body: JSON.stringify({ context: cfg.get('INNERTUBE_CONTEXT'), params }) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  };
+  const parse = j => {
+    const segs = find(j, 'initialSegments') || [];
+    const cues = [];
+    for (const sg of segs) {
+      const t = sg.transcriptSegmentRenderer;
+      if (!t) continue;
+      const text = ((t.snippet && t.snippet.runs) || []).map(x => x.text).join('').replace(/\s+/g, ' ').trim();
+      if (text) cues.push({ s: +t.startMs / 1000, e: +t.endMs / 1000, t: text });
+    }
+    return { cues, menu: find(j, 'subMenuItems') || [] };
+  };
+  let res;
+  try { res = parse(await call(ep.params)); } catch (e) { return { err: 'lời thoại: ' + (e.message || e), length: +vd.lengthSeconds || undefined, author: vd.author }; }
+  let { cues, menu } = res;
+  const sel = menu.find(m => m.selected);
+  let title = sel ? sel.title : '';
+  const isKoT = t => /한국어|Korean/i.test(t || ''), isAuto = t => /자동|auto/i.test(t || '');
+  const want = menu.find(m => isKoT(m.title) && !isAuto(m.title)) || menu.find(m => isKoT(m.title));
+  if (want && want !== sel) {
+    const c = want.continuation && want.continuation.reloadContinuationData && want.continuation.reloadContinuationData.continuation;
+    if (c) { try { const r2 = parse(await call(c)); if (r2.cues.length) { cues = r2.cues; title = want.title; } } catch (_) {} }
+  }
+  const all = cues.map(c => c.t).join('');
+  const hangul = (all.match(/[\uAC00-\uD7A3]/g) || []).length, total = all.replace(/\s/g, '').length || 1;
+  if (hangul / total < 0.3) return { err: 'lời thoại không phải tiếng Hàn', length: +vd.lengthSeconds || undefined, author: vd.author };
+  const koTracks = tracks.filter(t => /^ko/i.test(t.languageCode || ''));
+  const kind = title ? (isAuto(title) ? 'asr' : 'manual') : (koTracks.some(t => t.kind !== 'asr') ? 'manual' : 'asr');
+  return { cues, kind, title, length: +vd.lengthSeconds || undefined, author: vd.author };
 }
 
 function waitComplete(tabId, ms) {

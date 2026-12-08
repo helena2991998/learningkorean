@@ -18,10 +18,21 @@ const saveMeta = () => store.set('meta', meta);
 const saveChecks = () => store.set('checks', checks);
 const getCaps = id => store.get('cap.' + id, null);   // {kind, lang, source, cues:[{s,e,t}], at}
 
-function isReady(id) {
+function hasCaps(id) {
   const c = getCaps(id);
   return !!(c && Array.isArray(c.cues) && c.cues.length >= 3 && c.cues.every(x => Number.isFinite(x.s)));
 }
+// Phụ đề phủ tới đâu so với thời lượng video (0..1). Không biết thời lượng thì coi như đủ.
+function capCover(id) {
+  const c = getCaps(id); if (!c || !c.cues || !c.cues.length) return 0;
+  const len = (meta[id] && meta[id].dur) || c.len;
+  if (!len) return 1;
+  const last = c.cues[c.cues.length - 1];
+  return Math.min(1, (last.e || last.s) / len);
+}
+const capEnd = id => { const c = getCaps(id), l = c.cues[c.cues.length - 1]; return l.e || l.s; };
+// Sẵn sàng = đọc được phụ đề Hàn có mốc thời gian, phủ ít nhất 85% thời lượng video.
+function isReady(id) { return hasCaps(id) && capCover(id) >= 0.85; }
 
 /* ---------------- tiện ích ---------------- */
 const fmt = sec => {
@@ -70,7 +81,7 @@ async function checkVideo(id, { quiet } = {}) {
   checking.delete(id);
   if (r && r.ok && Array.isArray(r.cues) && r.cues.length >= 3) {
     const cues = r.cues.filter(c => Number.isFinite(c.s) && c.t && c.t.trim());
-    store.set('cap.' + id, { kind: r.kind, lang: r.lang, source: 'youtube', cues, at: Date.now() }) ||
+    store.set('cap.' + id, { kind: r.kind, lang: r.lang, source: 'youtube', cues, len: r.lengthSeconds ? +r.lengthSeconds : undefined, method: r.method, parts: r.parts, at: Date.now() }) ||
       (!quiet && toast('Bộ nhớ trình duyệt đầy, chưa lưu được phụ đề.'));
     delete checks[id];
     meta[id] = Object.assign(meta[id] || {}, r.lengthSeconds ? { dur: +r.lengthSeconds } : {}, r.author ? { author: r.author } : {});
@@ -141,6 +152,10 @@ function capInfo(id) {
     cls: 'ready', text: 'Sẵn sàng luyện nghe',
     sub: (c.source === 'file' ? 'Phụ đề Hàn từ file' : c.kind === 'manual' ? 'Phụ đề Hàn do kênh đăng' : 'Phụ đề Hàn tự động') + ' · ' + c.cues.length + ' câu'
   };
+  if (hasCaps(id)) {
+    const len = (meta[id] && meta[id].dur) || c.len;
+    return { cls: 'err', text: 'Phụ đề chưa đủ', sub: 'Mới đọc được đến ' + ts(capEnd(id)) + (len ? ' / ' + fmt(len) : '') + '. Bấm vào video để đọc lại.' };
+  }
   const k = checks[id];
   if (k && k.status === 'none') return { cls: 'none', text: 'Không có phụ đề Hàn' };
   if (k && k.status === 'error') return { cls: 'err', text: 'Chưa đọc được phụ đề', sub: k.msg };
@@ -241,7 +256,8 @@ $('#checkAll').addEventListener('click', async () => {
     if (r && r.ok) ok++;
   }
   b.disabled = false; renderExt(); renderShelves();
-  toast(`Xong: ${ok}/${VIDEOS.length} video đọc được phụ đề Hàn.`);
+  ok = VIDEOS.filter(v => isReady(v.id)).length;
+  toast(`Xong: ${ok}/${VIDEOS.length} video có phụ đề Hàn đầy đủ.`);
 });
 
 function openSheet() { $('#extSheet').hidden = false; }
@@ -292,10 +308,13 @@ function closeWatch() {
 
 function loadCaptionsIntoWatch() {
   const id = current, c = getCaps(id), list = $('#cues'), empty = $('#capEmpty');
-  if (isReady(id)) {
+  if (hasCaps(id)) {
     cues = c.cues;
-    $('#capState').textContent = (c.source === 'file' ? 'Từ file bạn nạp' : c.kind === 'manual' ? 'Do kênh đăng' : 'Tự động của YouTube') + ' · ' + cues.length + ' câu';
+    $('#capState').textContent = (c.source === 'file' ? 'Từ file bạn nạp' : c.kind === 'manual' ? 'Do kênh đăng' : 'Tự động của YouTube') + ' · ' + cues.length + ' câu' +
+      (isReady(id) ? '' : ' · chỉ đến ' + ts(capEnd(id)));
     list.innerHTML = cues.map((q, i) => `<li class="cue" data-i="${i}"><time>${ts(q.s)}</time><p lang="ko">${esc(q.t)}</p></li>`).join('');
+    if (!isReady(id) && ext.on) list.insertAdjacentHTML('beforeend', '<li class="cue-more"><p>Phụ đề mới đọc được đến ' + ts(capEnd(id)) + '.</p><button class="btn" type="button" id="reCheck">Đọc lại toàn bộ phụ đề</button></li>');
+    const rb = $('#reCheck'); if (rb) rb.onclick = () => { rb.disabled = true; rb.textContent = 'Đang đọc lại…'; checkVideo(id); };
     list.hidden = false; empty.hidden = true;
   } else {
     cues = []; list.innerHTML = ''; list.hidden = true; empty.hidden = false;

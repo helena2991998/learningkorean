@@ -48,72 +48,144 @@ async function getCaptions(videoId) {
   if (!all.length) return { ok: false, reason: 'no-captions', message: 'Video không có phụ đề nào trên YouTube.', ...info };
   if (!all.some(isKo)) return { ok: false, reason: 'no-korean', message: 'Video có phụ đề nhưng không có tiếng Hàn.', ...info };
 
-  // 3) Thử từng danh sách: phụ đề do kênh đăng trước, rồi phụ đề tự động
+  // 3) Cách nhanh: tải trực tiếp (thường bị YouTube trả rỗng hoặc thiếu). Chỉ nhận nếu phủ gần hết video.
+  let best = null;
+  const consider = (cand) => {
+    if (!cand || !cand.cues || cand.cues.length < 3) return;
+    cand.cover = coverage(cand.cues, info.lengthSeconds || cand.length);
+    if (!best || cand.cover > best.cover + 0.02 || (Math.abs(cand.cover - best.cover) <= 0.02 && cand.cues.length > best.cues.length)) best = cand;
+  };
   for (const want of ['manual', 'asr']) {
     for (const list of candidates) {
       const t = list.find(x => isKo(x) && (want === 'asr' ? isAsr(x) : !isAsr(x)));
       if (!t) continue;
-      const cues = await downloadTrack(t.baseUrl);
-      if (cues.length >= 3) return { ok: true, kind: want, lang: t.languageCode, cues, ...info };
+      consider({ cues: await downloadTrack(t.baseUrl), kind: want, lang: t.languageCode, method: 'direct' });
+      if (best && best.cover >= 0.9) break;
+    }
+    if (best && best.cover >= 0.9) break;
+  }
+
+  // 4) Cách chắc chắn: mở video trong tab YouTube ẩn (tắt tiếng), bật phụ đề Hàn trên trình phát,
+  //    tua qua nhiều điểm để YouTube tải hết các đoạn phụ đề, rồi ghép lại.
+  if (!best || best.cover < 0.9) {
+    try {
+      const r = await viaPlayerTab(videoId, info.lengthSeconds);
+      if (r && r.reason === 'no-korean' && !best) return { ok: false, reason: 'no-korean', message: 'Video có phụ đề nhưng không có tiếng Hàn.', ...info };
+      if (r && r.reason === 'no-captions' && !best) return { ok: false, reason: 'no-captions', message: 'Video không có phụ đề nào trên YouTube.', ...info };
+      if (r && r.cues) { r.method = 'player'; consider(r); }
+      if (r && !info.lengthSeconds) info.lengthSeconds = r.length;
+      if (r && !info.author) info.author = r.author;
+    } catch (e) {
+      if (!best) return { ok: false, reason: 'error', message: 'Không mở được tab YouTube ẩn: ' + (e && e.message || e), ...info };
     }
   }
-  // 4) Cách chắc chắn: mở video trong tab YouTube ẩn (tắt tiếng), để chính trình phát của YouTube
-  //    tải phụ đề Hàn, bắt lại đường dẫn phụ đề hợp lệ đó rồi tải nội dung.
-  try {
-    const r = await viaPlayerTab(videoId);
-    if (r && r.cues && r.cues.length >= 3) {
-      return { ok: true, kind: r.kind, lang: r.lang, cues: r.cues, ...info,
-        lengthSeconds: info.lengthSeconds || r.length, author: info.author || r.author };
-    }
-    if (r && r.reason === 'no-korean') return { ok: false, reason: 'no-korean', message: 'Video có phụ đề nhưng không có tiếng Hàn.', ...info };
-    if (r && r.reason === 'no-captions') return { ok: false, reason: 'no-captions', message: 'Video không có phụ đề nào trên YouTube.', ...info };
-  } catch (e) {
-    return { ok: false, reason: 'error', message: 'Không mở được tab YouTube ẩn: ' + (e && e.message || e), ...info };
+  if (best) {
+    return { ok: true, kind: best.kind, lang: best.lang, cues: best.cues, ...info,
+      cover: best.cover, method: best.method, parts: best.parts || 1 };
   }
   return { ok: false, reason: 'blocked', message: 'Có phụ đề Hàn nhưng YouTube không trả nội dung. Hãy mở video này một lần trên youtube.com rồi thử lại.', ...info };
 }
 
+function coverage(cues, len) {
+  if (!len || !cues.length) return cues.length ? 1 : 0;
+  const last = cues[cues.length - 1];
+  return Math.min(1, (last.e || last.s) / len);
+}
+
+function mergeCues(lists) {
+  const all = lists.flat().sort((a, b) => a.s - b.s);
+  const out = [];
+  for (const c of all) {
+    const prev = out[out.length - 1];
+    if (prev && Math.abs(prev.s - c.s) < 0.3 && (prev.t === c.t || prev.t.includes(c.t) || c.t.includes(prev.t))) {
+      if (c.t.length > prev.t.length) prev.t = c.t;
+      prev.e = Math.max(prev.e || 0, c.e || 0);
+      continue;
+    }
+    out.push({ ...c });
+  }
+  return out;
+}
+
 // ---------- tab YouTube ẩn ----------
 let tabQueue = Promise.resolve();
-function viaPlayerTab(videoId) {
+function viaPlayerTab(videoId, len) {
   // chạy lần lượt từng video, không mở nhiều tab cùng lúc
-  const run = tabQueue.then(() => playerTabOnce(videoId));
+  const run = tabQueue.then(() => playerTabOnce(videoId, len));
   tabQueue = run.catch(() => {});
   return run;
 }
 
-async function playerTabOnce(videoId) {
+async function playerTabOnce(videoId, len) {
   const tab = await chrome.tabs.create({ url: 'about:blank', active: false });
   const tabId = tab.id;
-  let listener;
-  const captured = new Promise(res => {
-    listener = d => {
-      if (d.tabId !== tabId) return;
-      let u; try { u = new URL(d.url); } catch (_) { return; }
-      const lang = u.searchParams.get('lang') || '';
-      if (/^ko/i.test(lang) && !u.searchParams.get('tlang')) res(d.url);
-    };
-    chrome.webRequest.onBeforeRequest.addListener(listener, { urls: ['https://www.youtube.com/api/timedtext*'], tabId });
-  });
-  const timeout = ms => new Promise(res => setTimeout(() => res(null), ms));
+  const urls = new Set();
+  let first, listener;
+  const firstSeen = new Promise(res => { first = res; });
+  listener = d => {
+    if (d.tabId !== tabId) return;
+    let u; try { u = new URL(d.url); } catch (_) { return; }
+    if (/^ko/i.test(u.searchParams.get('lang') || '') && !u.searchParams.get('tlang')) { urls.add(d.url); first(d.url); }
+  };
+  chrome.webRequest.onBeforeRequest.addListener(listener, { urls: ['https://www.youtube.com/api/timedtext*'], tabId });
+  const sleep = ms => new Promise(res => setTimeout(() => res(null), ms));
   try {
     await chrome.tabs.update(tabId, { muted: true, url: `https://www.youtube.com/watch?v=${videoId}&hl=ko` });
     await waitComplete(tabId, 20000);
     const [{ result: pick } = {}] = await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: enableKoreanCaptions });
     if (!pick || pick.reason) return pick || { reason: 'error' };
-    let url = await Promise.race([captured, timeout(8000)]);
-    if (!url) {
+    let got = await Promise.race([firstSeen, sleep(8000)]);
+    if (!got) {
       // trình phát chưa tải phụ đề: bấm nút phụ đề (CC) trên trình phát rồi chờ thêm
       await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: clickCaptionButton });
-      url = await Promise.race([captured, timeout(10000)]);
+      got = await Promise.race([firstSeen, sleep(10000)]);
     }
-    if (!url) return { reason: 'blocked' };
-    const cues = await downloadTrack(url);
-    return { cues, kind: pick.kind, lang: pick.lang, length: pick.length, author: pick.author };
+    if (!got) return { reason: 'blocked', length: pick.length, author: pick.author };
+
+    const length = len || pick.length;
+    const lists = [];
+    const grab = async () => {
+      for (const u of urls) {
+        if (grab.done.has(u)) continue;
+        grab.done.add(u);
+        lists.push(await downloadTrack(u));
+        const su = stripRange(u);
+        if (su !== u) lists.push(await downloadTrack(su));
+      }
+      return coverage(mergeCues(lists), length);
+    };
+    grab.done = new Set();
+    let cover = await grab();
+    // Nếu chưa phủ hết: tua tới các điểm khác nhau để trình phát tải thêm các đoạn phụ đề
+    if (cover < 0.9 && length) {
+      for (const frac of [0.15, 0.3, 0.45, 0.6, 0.75, 0.9, 0.98]) {
+        if ((cover) >= 0.95) break;
+        await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: seekFrac, args: [frac] });
+        await sleep(1800);
+        cover = await grab();
+      }
+    }
+    const cues = mergeCues(lists);
+    return { cues, kind: pick.kind, lang: pick.lang, length, author: pick.author, parts: urls.size };
   } finally {
     chrome.webRequest.onBeforeRequest.removeListener(listener);
     chrome.tabs.remove(tabId).catch(() => {});
   }
+}
+
+// Bỏ các tham số giới hạn khoảng thời gian (nếu có) nhưng giữ mã xác minh của YouTube.
+function stripRange(u) {
+  try {
+    const x = new URL(u);
+    for (const k of ['range', 'begin', 'end', 'start', 'startMs', 'endMs', 'tstart', 'tend']) x.searchParams.delete(k);
+    return x.toString();
+  } catch (_) { return u; }
+}
+
+function seekFrac(frac) {
+  const p = document.getElementById('movie_player');
+  if (!p || !p.getDuration) return;
+  try { p.seekTo(p.getDuration() * frac, true); p.playVideo(); } catch (_) {}
 }
 
 function waitComplete(tabId, ms) {

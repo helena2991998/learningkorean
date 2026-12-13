@@ -158,6 +158,12 @@ async function playerTabOnce(videoId, len) {
     if (tr && tr.cues && tr.cues.length >= 3 && coverage(tr.cues, length0) >= 0.6) {
       return { cues: tr.cues, kind: tr.kind, lang: 'ko', length: length0, author: tr.author, parts: 1, debug: { ...debug, method: 'transcript' } };
     }
+    // A2) Bấm nút "Hiện bản chép lời" (스크립트 표시) trên trang như người dùng, rồi đọc toàn bộ bảng
+    const [{ result: sp } = {}] = await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: scrapeTranscriptPanel });
+    debug.panel = sp ? (sp.err || (sp.cues ? sp.cues.length + ' câu' + (sp.label ? ' · ' + sp.label : '') : '?')) : 'không chạy';
+    if (sp && sp.cues && sp.cues.length >= 3 && coverage(sp.cues, length0) >= 0.6) {
+      return { cues: sp.cues, kind: sp.kind, lang: 'ko', length: length0, author: tr && tr.author, parts: 1, debug: { ...debug, method: 'panel' } };
+    }
 
     // B) Bật phụ đề Hàn trên trình phát và gom các đoạn phụ đề trình phát tải về
     const [{ result: pick } = {}] = await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: enableKoreanCaptions });
@@ -170,6 +176,7 @@ async function playerTabOnce(videoId, len) {
     const length = len || pick.length || length0;
     const lists = [];
     if (tr && tr.cues && tr.cues.length) lists.push(tr.cues);
+    if (sp && sp.cues && sp.cues.length) lists.push(sp.cues);
     if (!got && !lists.length) return { reason: 'blocked', length, author: pick.author, debug };
     const done = new Set();
     const grab = async () => {
@@ -391,4 +398,77 @@ function mergeShort(cues) {
     else out.push({ ...c });
   }
   return out;
+}
+
+
+// Chạy bên trong trang youtube.com (MAIN world): mở bảng "Bản chép lời" bằng nút trên trang và đọc hết.
+async function scrapeTranscriptPanel() {
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const TS = /^(\d{1,2}:)?\d{1,2}:\d{2}$/;
+  const toSec = t => t.split(':').reduce((a, x) => a * 60 + +x, 0);
+  const findPanel = () => [...document.querySelectorAll('ytd-engagement-panel-section-list-renderer')]
+    .find(p => /transcript/i.test(p.getAttribute('target-id') || ''));
+  const rowsOf = p => p ? [...p.querySelectorAll('ytd-transcript-segment-renderer, transcript-segment-view-model, ytd-transcript-segment-list-renderer [class*="segment"]')] : [];
+  const findBtn = () =>
+    document.querySelector('ytd-video-description-transcript-section-renderer button') ||
+    [...document.querySelectorAll('button, tp-yt-paper-button, yt-button-shape button')]
+      .find(b => /스크립트|대본|transcript|bản chép lời|lời thoại/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '')));
+
+  // chờ trang xem video dựng xong phần mô tả
+  for (let i = 0; i < 40 && !document.querySelector('#description, ytd-watch-metadata'); i++) await wait(250);
+  let btn = findBtn();
+  if (!btn) {
+    const exp = document.querySelector('#description-inline-expander #expand, ytd-text-inline-expander #expand, tp-yt-paper-button#expand');
+    if (exp) { exp.click(); await wait(900); }
+    btn = findBtn();
+  }
+  if (!btn) return { err: 'không thấy nút bản chép lời' };
+  btn.click();
+
+  let panel, rows = [];
+  for (let i = 0; i < 60; i++) { panel = findPanel(); rows = rowsOf(panel); if (rows.length) break; await wait(250); }
+  if (!rows.length) return { err: 'bảng chép lời trống' };
+
+  // chọn bản tiếng Hàn do kênh đăng nếu bảng đang hiện ngôn ngữ khác hoặc bản tự động
+  const labelEl = panel.querySelector('ytd-transcript-footer-renderer #label-text, ytd-transcript-footer-renderer yt-dropdown-menu #label');
+  let label = labelEl ? labelEl.textContent.trim() : '';
+  const isKo = t => /한국어|Korean|Hàn/i.test(t), isAuto = t => /자동|auto|tự động/i.test(t);
+  if (labelEl && (!isKo(label) || isAuto(label))) {
+    const opener = panel.querySelector('ytd-transcript-footer-renderer yt-dropdown-menu tp-yt-paper-button, ytd-transcript-footer-renderer yt-dropdown-menu #label');
+    if (opener) {
+      opener.click(); await wait(500);
+      const items = [...document.querySelectorAll('ytd-transcript-footer-renderer tp-yt-paper-item, tp-yt-paper-listbox a, tp-yt-paper-listbox tp-yt-paper-item')];
+      const pick = items.find(x => isKo(x.textContent) && !isAuto(x.textContent)) || items.find(x => isKo(x.textContent));
+      if (pick) {
+        const before = rows.length ? rows[0].textContent : '';
+        pick.click();
+        for (let i = 0; i < 40; i++) { await wait(250); rows = rowsOf(findPanel()); if (rows.length && rows[0].textContent !== before) break; }
+        label = pick.textContent.trim();
+      }
+    }
+  }
+
+  // đọc từng dòng: một dòng thời gian (0:31) và phần chữ
+  const cues = [];
+  for (const r of rows) {
+    const lines = (r.innerText || r.textContent || '').split('\n').map(x => x.trim()).filter(Boolean);
+    const i = lines.findIndex(x => TS.test(x));
+    if (i < 0) continue;
+    const text = lines.filter((_, k) => k !== i).join(' ').replace(/\s+/g, ' ').trim();
+    if (text) cues.push({ s: toSec(lines[i]), t: text });
+  }
+  cues.sort((a, b) => a.s - b.s);
+  cues.forEach((c, k) => { c.e = cues[k + 1] ? cues[k + 1].s : c.s + 4; });
+  const all = cues.map(c => c.t).join('');
+  const hangul = (all.match(/[가-힣]/g) || []).length, total = all.replace(/\s/g, '').length || 1;
+  if (cues.length && hangul / total < 0.3) return { err: 'bản chép lời không phải tiếng Hàn (' + label + ')' };
+  let kind = isAuto(label) ? 'asr' : 'manual';
+  if (!label) {
+    try {
+      const pr = document.getElementById('movie_player').getPlayerResponse();
+      const ko = pr.captions.playerCaptionsTracklistRenderer.captionTracks.filter(t => /^ko/i.test(t.languageCode || ''));
+      if (ko.length && ko.every(t => t.kind === 'asr')) kind = 'asr';
+    } catch (_) {}
+  }
+  return { cues, label, kind };
 }

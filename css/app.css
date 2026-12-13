@@ -265,3 +265,5 @@ mark.ans.space{color:var(--amber)}
   .ty-sent{font-size:19px}
   .opts{gap:6px 12px}
 }
+
+.err-txt{color:var(--red)}

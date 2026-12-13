@@ -179,9 +179,11 @@
     const vi = prefs.vi ? viData() : null;
     const src = c.source === 'file' ? 'Từ file bạn nạp' : c.kind === 'manual' ? 'Phụ đề do kênh đăng' : 'Phụ đề tự động của YouTube';
     let state = src + ' · ' + sents.length + ' câu';
-    if (prefs.vi) state += vi ? ' · Bản dịch: ' + (vi.src === 'ai' ? 'AI Gemini' : 'Google Dịch') : ' · đang chuẩn bị bản dịch…';
-    $('#capState').innerHTML = esc(state) + (prefs.vi && vi && vi.src !== 'ai' && window.AI.hasKey() ? ' · <button class="link" type="button" id="reAiVi">Dịch lại bằng AI</button>' : '');
+    if (prefs.vi && vi) state += ' · Bản dịch: ' + (vi.src === 'ai' ? 'AI Gemini' : 'Google Dịch');
+    $('#capState').innerHTML = esc(state) + (prefs.vi && !vi ? (viStatusHTML(vid) || ' · chưa có bản dịch <button class="link" type="button" data-vi-retry>Dịch ngay</button>') : '') +
+      (prefs.vi && vi && vi.src !== 'ai' && window.AI.hasKey() ? ' · <button class="link" type="button" id="reAiVi">Dịch lại bằng AI</button>' : '');
     const rb = $('#reAiVi'); if (rb) rb.onclick = () => translateWith('ai');
+    const rr = $('#capState').querySelector('[data-vi-retry]'); if (rr) rr.onclick = () => translateWith('auto');
     list.innerHTML = sents.map((s, i) => `<li class="cue${i === idx ? ' on' : ''}" data-i="${i}">
       <button class="pl" type="button" data-play="${i}" aria-label="Phát riêng câu này" title="${N().ts(s.s)}"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
       <div class="txt"><p lang="ko">${esc(s.t)}</p>${vi && vi.map[s.k] ? `<p class="vi">${esc(vi.map[s.k])}</p>` : ''}</div></li>`).join('');
@@ -232,38 +234,93 @@
   $('#back').onclick = () => { history.length > 1 && location.hash.startsWith('#xem-') ? history.back() : (location.hash = ''); };
 
   // Bản dịch tiếng Việt
-  let translating = false;
+  const viJobs = new Map();   // vid → {status:'running'|'error', msg}
   async function ensureVi() {
     if (!sents.length || viData()) return renderSub();
-    const ext = N().ext;
-    if (ext.on && N().extAtLeast('1.7.0')) return translateWith('google');
-    if (window.AI.hasKey()) return translateWith('ai');
-    prefs.vi = false; $('#viOn').checked = false; savePrefs(); renderSub();
-    toast(ext.on ? 'Cần cập nhật tiện ích lên bản 1.7.0 để dịch, hoặc thêm khóa Gemini.' : 'Để dịch: dùng tiện ích trên Chrome của Mac, hoặc thêm khóa Gemini (nút ✦ ở trang chủ).');
+    const job = viJobs.get(vid);
+    if (job && job.status === 'running') return renderSub();
+    translateWith('auto');
   }
+
+  // Google Dịch gọi thẳng từ trang (chạy cả trên điện thoại nếu Google cho phép); lỗi thì để tiện ích làm.
+  async function googleDirect(texts) {
+    const one = async q => {
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 12000);
+      try {
+        const r = await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=ko&tl=vi&dt=t&q=' + encodeURIComponent(q), { signal: ctl.signal });
+        if (!r.ok) throw new Error('Google Dịch trả mã ' + r.status);
+        const j = await r.json();
+        return (j[0] || []).map(x => x[0] || '').join('');
+      } finally { clearTimeout(t); }
+    };
+    const out = new Array(texts.length).fill('');
+    let batch = [], len = 0;
+    const flush = async () => {
+      if (!batch.length) return;
+      const res = (await one(batch.map(i => texts[i].replace(/\n/g, ' ')).join('\n'))).split('\n').map(x => x.trim());
+      if (res.length === batch.length) batch.forEach((b, k) => { out[b] = res[k]; });
+      else for (const b of batch) out[b] = (await one(texts[b])).trim();
+      batch = []; len = 0;
+    };
+    for (let i = 0; i < texts.length; i++) {
+      if (len + texts[i].length > 600 && batch.length) await flush();
+      batch.push(i); len += texts[i].length + 1;
+    }
+    await flush();
+    return out;
+  }
+
+  function viStatusHTML(id) {
+    const job = viJobs.get(id);
+    if (!job) return '';
+    if (job.status === 'running') return ' · ' + esc(job.msg || 'đang dịch…');
+    return ' · <span class="err-txt">Chưa dịch được: ' + esc(job.msg) + '</span> <button class="link" type="button" data-vi-retry>Thử lại</button>';
+  }
+
   async function translateWith(src) {
-    if (translating) return;
-    translating = true;
     const id = vid, list = sents.slice();
-    const state = $('#capState');
-    try {
-      let map = {};
-      if (src === 'google') {
-        state.textContent = 'Đang dịch bằng Google Dịch…';
-        const r = await N().askExt('translate', { texts: list.map(s => s.t) }, 180000);
-        if (!r || !r.ok) throw new Error((r && r.message) || 'Tiện ích không dịch được.');
-        r.out.forEach((t, i) => { if (t && list[i]) map[list[i].k] = t; });
-      } else {
-        const res = await window.AI.translate(list.map((s, i) => ({ i, t: s.t })), (k, n) => { if (vid === id) state.textContent = `AI đang dịch… ${Math.round(k / n * 100)}%`; });
-        Object.entries(res).forEach(([i, t]) => { if (list[i]) map[list[i].k] = t; });
+    if (!list.length) return;
+    const job = { status: 'running', msg: 'đang dịch…' };
+    viJobs.set(id, job);
+    const show = m => { job.msg = m; if (vid === id) renderSub(); };
+    const texts = list.map(s => s.t);
+    const errors = [];
+    let out = null, used = '';
+    const ext = N().ext;
+    // 1) AI nếu người dùng yêu cầu
+    if (src === 'ai') {
+      try { show('AI đang dịch…'); const res = await window.AI.translate(list.map((s, i) => ({ i, t: s.t })), (k, n) => show(`AI đang dịch… ${Math.round(k / n * 100)}%`));
+        out = list.map((_, i) => res[i] || ''); used = 'ai'; } catch (e) { errors.push('AI: ' + (e.message || e)); }
+    }
+    // 2) Google Dịch trực tiếp
+    if (!out) {
+      try { show('đang dịch bằng Google Dịch…'); out = await googleDirect(texts); used = 'google'; }
+      catch (e) { errors.push('Google trực tiếp: ' + (e.name === 'AbortError' ? 'quá thời gian' : (e.message || 'bị chặn'))); }
+    }
+    // 3) Google Dịch qua tiện ích
+    if (!out && ext.on) {
+      if (!N().extAtLeast('1.7.0')) errors.push('tiện ích đang là bản ' + (ext.version || '?') + ', cần 1.7.0 trở lên');
+      else {
+        show('đang dịch qua tiện ích…');
+        const r = await N().askExt('translate', { texts }, 60000);
+        if (r && r.ok) { out = r.out; used = 'google'; } else errors.push('tiện ích: ' + ((r && r.message) || 'không trả lời'));
       }
-      if (!Object.keys(map).length) throw new Error('Không nhận được bản dịch.');
-      safeSet('vi.' + id, { src, map, at: Date.now() }) || toast('Bộ nhớ trình duyệt đầy, chưa lưu được bản dịch.');
-      if (vid === id) renderSub();
-    } catch (e) {
-      toast('Chưa dịch được: ' + (e.message || e));
-      if (vid === id) renderSub();
-    } finally { translating = false; }
+    }
+    // 4) AI nếu có khóa
+    if (!out && src !== 'ai' && window.AI.hasKey()) {
+      try { show('AI đang dịch…'); const res = await window.AI.translate(list.map((s, i) => ({ i, t: s.t })), (k, n) => show(`AI đang dịch… ${Math.round(k / n * 100)}%`));
+        out = list.map((_, i) => res[i] || ''); used = 'ai'; } catch (e) { errors.push('AI: ' + (e.message || e)); }
+    }
+    const map = {};
+    (out || []).forEach((t, i) => { if (t && list[i]) map[list[i].k] = t; });
+    if (Object.keys(map).length) {
+      safeSet('vi.' + id, { src: used, map, at: Date.now() }) || toast('Bộ nhớ trình duyệt đầy, chưa lưu được bản dịch.');
+      viJobs.delete(id);
+    } else {
+      job.status = 'error';
+      job.msg = errors.length ? errors.join(' · ') : 'không có cách dịch nào dùng được (cần tiện ích 1.7.0 hoặc khóa Gemini)';
+    }
+    if (vid === id) renderSub();
   }
 
   // Nạp file phụ đề .vtt / .srt

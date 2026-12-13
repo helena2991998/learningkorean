@@ -16,7 +16,23 @@ let meta = store.get('meta', {});        // {id: {dur, author, title, gone}}
 let checks = store.get('checks', {});    // {id: {status:'none'|'error', msg, at}}
 const saveMeta = () => store.set('meta', meta);
 const saveChecks = () => store.set('checks', checks);
-const getCaps = id => store.get('cap.' + id, null);   // {kind, lang, source, cues:[{s,e,t}], at}
+// Xoá nhãn thời gian dạng chữ mà bảng chép lời của YouTube chèn vào đầu câu ("3 phút, 47 giây", "3분 47초"…),
+// chỉ khi con số đó trùng mốc thời gian của chính câu, để không xoá nhầm lời nói thật như "5분만 기다려요".
+function stripTimeLabel(t, s) {
+  t = String(t || '').trim();
+  const m = t.match(/^(?:(\d+)\s*(?:giờ|시간|hours?)[\s,.]*)?(?:(\d+)\s*(?:phút|분|minutes?)[\s,.]*)?(?:(\d+)\s*(?:giây|초|seconds?))?[\s,.]*/i);
+  if (m && m[0].trim() && (m[1] || m[2] || m[3]) && (m[0].length === t.length || /[\s,.]/.test(t[m[0].length - 1]))) {
+    const sec = (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0);
+    if (!Number.isFinite(s) || Math.abs(sec - Math.floor(s)) <= 1) t = t.slice(m[0].length).trim();
+  }
+  return t;
+}
+const cleanCueText = (t, s) => stripTimeLabel(String(t || '').replace(/^\s*\d{1,2}(?::\d{2}){1,2}\s+/, ''), s);
+const getCaps = id => {
+  const c = store.get('cap.' + id, null);   // {kind, lang, source, cues:[{s,e,t}], at}
+  if (c && Array.isArray(c.cues)) c.cues = c.cues.map(q => ({ ...q, t: cleanCueText(q.t, q.s) })).filter(q => q.t);
+  return c;
+};
 
 function hasCaps(id) {
   const c = getCaps(id);
@@ -93,7 +109,7 @@ async function checkVideo(id, { quiet } = {}) {
   const r = await askExt(id);
   checking.delete(id);
   if (r && r.ok && Array.isArray(r.cues) && r.cues.length >= 3) {
-    const cues = r.cues.filter(c => Number.isFinite(c.s) && c.t && c.t.trim());
+    const cues = r.cues.map(c => ({ ...c, t: cleanCueText(c.t, c.s) })).filter(c => Number.isFinite(c.s) && c.t);
     store.set('cap.' + id, { kind: r.kind, lang: r.lang, source: 'youtube', cues, len: r.lengthSeconds ? +r.lengthSeconds : undefined, method: r.method, parts: r.parts, debug: r.debug, at: Date.now() }) ||
       (!quiet && toast('Bộ nhớ trình duyệt đầy, chưa lưu được phụ đề.'));
     delete checks[id];

@@ -494,7 +494,20 @@ async function scrapeTranscriptPanel() {
     const lines = (r.innerText || r.textContent || '').split('\n').map(x => x.trim()).filter(Boolean);
     const i = lines.findIndex(x => TS.test(x));
     if (i < 0) continue;
-    const text = lines.filter((_, k) => k !== i).join(' ').replace(/\s+/g, ' ').trim();
+    // chỉ lấy phần chữ của câu, bỏ nhãn thời gian dạng chữ dành cho trình đọc màn hình
+    const sec0 = toSec(lines[i]);
+    const strip = (t, s) => {
+      t = String(t || '').trim();
+      const m = t.match(/^(?:(\d+)\s*(?:giờ|시간|hours?)[\s,.]*)?(?:(\d+)\s*(?:phút|분|minutes?)[\s,.]*)?(?:(\d+)\s*(?:giây|초|seconds?))?[\s,.]*/i);
+      if (m && m[0].trim() && (m[1] || m[2] || m[3]) && (m[0].length === t.length || /[\s,.]/.test(t[m[0].length - 1]))) {
+        const sec = (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0);
+        if (!Number.isFinite(s) || Math.abs(sec - Math.floor(s)) <= 1) t = t.slice(m[0].length).trim();
+      }
+      return t;
+    };
+    const textEl = r.querySelector('.segment-text, yt-formatted-string.segment-text');
+    let text = textEl ? textEl.textContent : lines.filter((x, k) => k !== i && strip(x, sec0) !== '').join(' ');
+    text = strip(text.replace(/\s+/g, ' '), sec0);
     if (text) cues.push({ s: toSec(lines[i]), t: text });
   }
   cues.sort((a, b) => a.s - b.s);

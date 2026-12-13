@@ -103,6 +103,7 @@ function renderExt() {
   p.classList.toggle('on', ext.on); p.classList.toggle('off', !ext.on);
   $('#extPillText').textContent = ext.on ? 'Tiện ích đã bật' : 'Chưa có tiện ích phụ đề';
   $('#checkAll').textContent = ext.on ? 'Kiểm tra phụ đề tất cả' : 'Cài tiện ích để kiểm tra';
+  const d = $('#avatarDot'); d.classList.toggle('on', ext.on); d.classList.toggle('off', !ext.on);
 }
 
 async function checkVideo(id, { quiet } = {}) {
@@ -172,7 +173,9 @@ async function measureDurations() {
 }
 
 /* ---------------- màn khám phá ---------------- */
-const ui = { group: 'all', levels: new Set(), q: '', sub: false };
+const ui = { group: 'all', level: store.get('level', 'all'), q: '', sub: false, view: 'explore' };
+const getSaved = () => store.get('saved', []);
+const getHist = () => store.get('hist', []);
 const checking = new Set();
 let durDone = false;
 
@@ -195,10 +198,11 @@ function capInfo(id) {
   return { cls: '', text: 'Chưa kiểm tra phụ đề' };
 }
 
-function cardHTML(v) {
-  const m = meta[v.id] || {}, cap = capInfo(v.id), dur = fmt(m.dur);
-  return `<button class="card" type="button" data-id="${esc(v.id)}" id="c-${esc(v.id)}">
+function cardHTML(v, extra) {
+  const m = meta[v.id] || {}, cap = capInfo(v.id), dur = fmt(m.dur), saved = getSaved().includes(v.id);
+  return `<div class="card" role="link" tabindex="0" data-id="${esc(v.id)}" id="c-${esc(v.id)}" aria-label="${esc(v.title)}">
     <div class="thumb"><img loading="lazy" alt="" onerror="this.style.visibility='hidden'" src="https://i.ytimg.com/vi/${esc(v.id)}/mqdefault.jpg">
+      <button class="save-btn" type="button" data-save="${esc(v.id)}" aria-pressed="${saved}" aria-label="${saved ? 'Bỏ lưu' : 'Lưu video'}"><svg viewBox="0 0 24 24"><path d="M6 4h12v17l-6-4-6 4z"/></svg></button>
       <span class="lvl ${esc(v.level)}" title="Trình độ ước tính">${esc(v.level)}</span>
       <span class="dur${dur ? '' : ' unknown'}">${dur ? esc(dur) : (durDone ? '—:—' : 'đang đo…')}</span></div>
     <div class="card-body">
@@ -207,16 +211,17 @@ function cardHTML(v) {
       <span class="cap ${cap.cls}">${esc(cap.text)}</span>
       ${cap.sub ? `<span class="cap-sub">${esc(cap.sub)}</span>` : ''}
       ${m.gone ? '<span class="cap err">Video không còn trên YouTube</span>' : ''}
-    </div></button>`;
+      ${extra || ''}
+    </div></div>`;
 }
 function paintCard(id) {
   const el = document.getElementById('c-' + id), v = VIDEOS.find(x => x.id === id);
-  if (el && v) el.outerHTML = cardHTML(v);
+  if (el && v) el.outerHTML = cardHTML(v, el.dataset.extra ? whenHTML(v.id) : '');
 }
 
 function matches(v) {
   if (ui.group !== 'all' && v.group !== ui.group) return false;
-  if (ui.levels.size && !ui.levels.has(v.level)) return false;
+  if (ui.level === 'B2-C1' ? !['B2', 'C1'].includes(v.level) : ui.level !== 'all' && v.level !== ui.level) return false;
   if (ui.sub && !(v.sub === 'tagged' || isReady(v.id))) return false;
   if (ui.q) {
     const hay = (v.title + ' ' + v.channel + ' ' + (v.show || '') + ' ' + (v.why || '') + ' ' + ((meta[v.id] || {}).author || '')).toLowerCase();
@@ -228,12 +233,32 @@ function matches(v) {
 function renderControls() {
   $('#groupTabs').innerHTML = [{ id: 'all', vi: 'Tất cả' }, ...GROUPS].map(g =>
     `<button class="chip" role="tab" type="button" data-g="${g.id}" aria-selected="${ui.group === g.id}">${g.ko ? `<span class="k" lang="ko">${esc(g.ko)}</span>` : esc(g.vi)}</button>`).join('');
-  $('#levelChips').innerHTML = LEVELS.map(l =>
-    `<button class="chip" type="button" data-l="${l}" aria-pressed="${ui.levels.has(l)}">${l}</button>`).join('') +
-    `<button class="chip" type="button" data-sub="1" aria-pressed="${ui.sub}">Có phụ đề Hàn</button>`;
+  $('#levelChips').innerHTML = `<button class="chip" type="button" data-sub="1" aria-pressed="${ui.sub}">Có phụ đề Hàn</button>`;
+  $('#levelSel').value = ui.level;
 }
 
+function whenHTML(id) {
+  const h = getHist().find(x => x.id === id);
+  if (!h) return '';
+  const d = new Date(h.at), now = new Date();
+  const day = d.toDateString() === now.toDateString() ? 'Hôm nay' : d.toLocaleDateString('vi-VN');
+  return `<span class="when">Xem lần cuối: ${day} ${d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</span>`;
+}
 function renderShelves() {
+  const explore = ui.view === 'explore';
+  $('#hero').hidden = !explore; $('#board').hidden = !explore; $('#groupTabs').hidden = !explore;
+  document.querySelectorAll('.nav-a').forEach(a => { if (a.dataset.view === ui.view) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  if (!explore) {
+    const ids = ui.view === 'saved' ? getSaved() : getHist().map(x => x.id);
+    const list = ids.map(id => VIDEOS.find(v => v.id === id)).filter(v => v && matches(v));
+    const title = ui.view === 'saved' ? 'Đã lưu' : 'Lịch sử';
+    const note = ui.view === 'saved' ? 'Bấm biểu tượng dấu trang ở góc ảnh video để lưu hoặc bỏ lưu.' : 'Các video bạn đã mở, mới nhất ở trên.';
+    $('#shelves').innerHTML = `<div class="page-h"><h2>${title}</h2><p>${note}</p></div>` +
+      (list.length ? `<div class="grid">${list.map(v => ui.view === 'history' ? cardHTML(v, whenHTML(v.id)).replace('class="card"', 'class="card" data-extra="1"') : cardHTML(v)).join('')}</div>` :
+        `<p class="empty">${ui.view === 'saved' ? 'Bạn chưa lưu video nào.' : 'Bạn chưa mở video nào.'}</p>`);
+    $('#empty').hidden = true;
+    return;
+  }
   let any = false;
   $('#shelves').innerHTML = GROUPS.map(g => {
     const rank = v => isReady(v.id) ? 0 : v.sub === 'tagged' ? 1 : 2;
@@ -263,6 +288,16 @@ function updateBoard() {
 }
 
 document.addEventListener('click', e => {
+  const sv = e.target.closest('[data-save]');
+  if (sv) {
+    e.stopPropagation();
+    const id = sv.dataset.save, list = getSaved(), i = list.indexOf(id);
+    i >= 0 ? list.splice(i, 1) : list.unshift(id);
+    store.set('saved', list);
+    toast(i >= 0 ? 'Đã bỏ lưu video.' : 'Đã lưu video vào mục Đã lưu.');
+    ui.view === 'saved' ? renderShelves() : paintCard(id);
+    return;
+  }
   const t = e.target.closest('[data-g],[data-l],[data-sub],[data-scroll],.card,[data-close]');
   if (!t) return;
   if (t.dataset.g) { ui.group = t.dataset.g; renderControls(); renderShelves(); }
@@ -273,6 +308,12 @@ document.addEventListener('click', e => {
   else if (t.hasAttribute('data-close')) closeSheet();
 });
 $('#q').addEventListener('input', e => { ui.q = e.target.value.trim().toLowerCase(); renderShelves(); });
+$('#levelSel').addEventListener('change', e => { ui.level = e.target.value; store.set('level', ui.level); renderShelves(); });
+// menu tài khoản
+const menu = $('#meMenu');
+$('#avatarBtn').addEventListener('click', e => { e.stopPropagation(); menu.hidden = !menu.hidden; $('#avatarBtn').setAttribute('aria-expanded', String(!menu.hidden)); });
+document.addEventListener('click', e => { if (!menu.hidden && !e.target.closest('.me')) { menu.hidden = true; $('#avatarBtn').setAttribute('aria-expanded', 'false'); } });
+menu.addEventListener('click', e => { if (e.target.closest('.menu-i')) menu.hidden = true; });
 $('#extPill').addEventListener('click', () => ext.on ? toast('Tiện ích phụ đề đang hoạt động' + (ext.version ? ' (bản ' + ext.version + ')' : '') + '.') : openSheet());
 $('#checkAll').addEventListener('click', async () => {
   if (!ext.on) return openSheet();
@@ -295,7 +336,10 @@ function openSheet() { $('#extSheet').hidden = false; }
 function closeSheet() { $('#extSheet').hidden = true; }
 $('#extSheet').addEventListener('click', e => { if (e.target.id === 'extSheet') closeSheet(); });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') closeSheet();
+  if (e.key === 'Escape') { closeSheet(); menu.hidden = true; }
+  const typing = /INPUT|SELECT|TEXTAREA/.test((document.activeElement || {}).tagName || '');
+  if (e.key === '/' && !typing && !$('#explore').hidden) { e.preventDefault(); if (ui.view !== 'explore') location.hash = ''; setTimeout(() => $('#q').focus(), 0); return; }
+  if ((e.key === 'Enter' || e.key === ' ') && document.activeElement && document.activeElement.classList.contains('card')) { e.preventDefault(); location.hash = 'xem-' + document.activeElement.dataset.id; return; }
   if (!$('#explore').hidden && document.activeElement && document.activeElement.classList.contains('card') && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
     const sib = e.key === 'ArrowRight' ? document.activeElement.nextElementSibling : document.activeElement.previousElementSibling;
     if (sib) { sib.focus(); sib.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }); }
@@ -321,8 +365,15 @@ window.NH = { store, get meta() { return meta; }, saveMeta, get checks() { retur
 /* ---------------- điều hướng ---------------- */
 function route() {
   const h = location.hash.slice(1);
-  if (h.startsWith('xem-')) NHStudy.open(h.slice(4));
-  else if (NHStudy.current()) { NHStudy.close(); renderShelves(); updateBoard(); }
+  if (h.startsWith('xem-')) {
+    const id = h.slice(4);
+    if (VIDEOS.some(v => v.id === id)) store.set('hist', [{ id, at: Date.now() }, ...getHist().filter(x => x.id !== id)].slice(0, 100));
+    NHStudy.open(id);
+    return;
+  }
+  ui.view = h === 'da-luu' ? 'saved' : h === 'lich-su' ? 'history' : 'explore';
+  if (NHStudy.current()) NHStudy.close();
+  renderShelves(); updateBoard();
 }
 window.addEventListener('hashchange', route);
 

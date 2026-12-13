@@ -99,14 +99,21 @@ function coverage(cues, len) {
   }
   return Math.min(1, sum / len);
 }
-// Khoảng trống đầu tiên dài hơn 20 giây chưa được thử.
+// Điểm tiếp theo cần tua tới: đi dọc từng khoảng trống > 20 giây, mỗi bước 30 giây.
 function firstGap(cues, len, probed) {
+  const gaps = [];
   let end = 0;
   for (const c of cues) {
-    if (c.s - end > 20 && !probed.has(Math.round(end))) return end;
+    if (c.s - end > 20) gaps.push([end, c.s]);
     end = Math.max(end, c.e && c.e > c.s ? c.e : c.s + 3);
   }
-  if (len && len - end > 20 && !probed.has(Math.round(end))) return end;
+  if (len && len - end > 20) gaps.push([end, len]);
+  for (const [a, b] of gaps) {
+    for (let x = a; x < b - 5; x += 30) {
+      const k = Math.round(x);
+      if (!probed.has(k)) return x;
+    }
+  }
   return null;
 }
 
@@ -150,7 +157,7 @@ async function playerTabOnce(videoId, len) {
   try {
     await chrome.tabs.update(tabId, { muted: true, url: `https://www.youtube.com/watch?v=${videoId}&hl=ko` });
     await waitComplete(tabId, 20000);
-    const debug = {};
+    const debug = { version: chrome.runtime.getManifest().version };
     // A) Bảng "Lời thoại" (transcript) của YouTube: trả cả bài trong một lần
     const [{ result: tr } = {}] = await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: getTranscriptFull });
     debug.transcript = tr ? (tr.err || (tr.cues ? tr.cues.length + ' câu' : '?')) : 'không chạy';
@@ -183,14 +190,16 @@ async function playerTabOnce(videoId, len) {
       for (const u of urls) {
         if (done.has(u)) continue;
         done.add(u);
-        lists.push(await downloadTrack(u));
+        const c1 = await downloadTrack(u, tabId); lists.push(c1);
         const su = stripRange(u);
-        if (su !== u) lists.push(await downloadTrack(su));
+        const c2 = su !== u ? await downloadTrack(su, tabId) : [];
+        lists.push(c2);
+        (debug.sizes = debug.sizes || []).push(c1.length + '/' + c2.length + (c1.length ? '@' + Math.round(c1[0].s) + '-' + Math.round(c1[c1.length - 1].s) : ''));
       }
     };
     await grab();
     // Tua vào từng khoảng trống của phụ đề để trình phát tải đoạn đó, tối đa 4 phút mỗi video
-    const probed = new Set(), deadline = Date.now() + 240000;
+    const probed = new Set(), deadline = Date.now() + 300000;
     let probes = 0;
     while (length && Date.now() < deadline) {
       const g = firstGap(mergeCues(lists), length, probed);
@@ -214,7 +223,7 @@ async function playerTabOnce(videoId, len) {
 function stripRange(u) {
   try {
     const x = new URL(u);
-    for (const k of ['range', 'begin', 'end', 'start', 'startMs', 'endMs', 'tstart', 'tend']) x.searchParams.delete(k);
+    for (const k of ['range', 'begin', 'end', 'start', 'startMs', 'endMs', 'tstart', 'tend', 'xorb', 'xobt', 'xovt']) x.searchParams.delete(k);
     return x.toString();
   } catch (_) { return u; }
 }
@@ -351,36 +360,56 @@ function extractJSON(html, name) {
   return null;
 }
 
-async function downloadTrack(baseUrl) {
+// Tải một đường dẫn phụ đề. Có tabId thì tải từ bên trong trang YouTube (giống trình phát),
+// vì tải từ bên ngoài YouTube có khi chỉ trả khoảng 1 phút đầu.
+async function downloadTrack(baseUrl, tabId) {
   const url = new URL(baseUrl.replace(/\\u0026/g, '&'));
-  // json3 trước
-  try {
-    url.searchParams.set('fmt', 'json3');
-    const r = await fetch(url, { credentials: 'include' });
-    const txt = await r.text();
-    if (txt && txt.trim().startsWith('{')) {
-      const j = JSON.parse(txt);
+  const tries = [];
+  const j3 = new URL(url); j3.searchParams.set('fmt', 'json3'); tries.push(j3.toString());
+  const raw = new URL(url); raw.searchParams.delete('fmt'); tries.push(raw.toString());
+  let best = [];
+  for (const u of tries) {
+    let txt = '';
+    if (tabId != null) {
+      try {
+        const [{ result } = {}] = await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: pageFetchText, args: [u] });
+        txt = result || '';
+      } catch (_) {}
+    }
+    if (!txt) { try { txt = await (await fetch(u, { credentials: 'include' })).text(); } catch (_) {} }
+    const cues = parseTrackText(txt);
+    if (cues.length > best.length) best = cues;
+    if (best.length) break;
+  }
+  return best;
+}
+
+async function pageFetchText(u) {
+  try { const r = await fetch(u, { credentials: 'include' }); return r.ok ? await r.text() : ''; } catch (_) { return ''; }
+}
+
+function parseTrackText(txt) {
+  if (!txt) return [];
+  const t0 = txt.trim();
+  if (t0.startsWith('{')) {
+    try {
+      const j = JSON.parse(t0);
       const cues = (j.events || [])
         .filter(ev => ev.segs && Number.isFinite(ev.tStartMs))
         .map(ev => ({ s: ev.tStartMs / 1000, e: (ev.tStartMs + (ev.dDurationMs || 0)) / 1000, t: clean(ev.segs.map(sg => sg.utf8 || '').join('')) }))
         .filter(c => c.t);
-      if (cues.length) return mergeShort(cues);
-    }
-  } catch (_) {}
-  // XML (srv3 hoặc dạng cũ)
-  try {
-    url.searchParams.delete('fmt');
-    const xml = await (await fetch(url, { credentials: 'include' })).text();
-    const cues = [];
-    let m;
-    const reOld = /<text start="([\d.]+)"(?: dur="([\d.]+)")?[^>]*>([\s\S]*?)<\/text>/g;
-    while ((m = reOld.exec(xml))) cues.push({ s: +m[1], e: +m[1] + (+m[2] || 0), t: clean(decode(m[3])) });
-    if (!cues.length) {
-      const reNew = /<p t="(\d+)"(?: d="(\d+)")?[^>]*>([\s\S]*?)<\/p>/g;
-      while ((m = reNew.exec(xml))) cues.push({ s: m[1] / 1000, e: (+m[1] + (+m[2] || 0)) / 1000, t: clean(decode(m[3].replace(/<[^>]+>/g, ''))) });
-    }
-    return mergeShort(cues.filter(c => c.t));
-  } catch (_) { return []; }
+      return mergeShort(cues);
+    } catch (_) { return []; }
+  }
+  const cues = [];
+  let m;
+  const reOld = /<text start="([\d.]+)"(?: dur="([\d.]+)")?[^>]*>([\s\S]*?)<\/text>/g;
+  while ((m = reOld.exec(t0))) cues.push({ s: +m[1], e: +m[1] + (+m[2] || 0), t: clean(decode(m[3])) });
+  if (!cues.length) {
+    const reNew = /<p t="(\d+)"(?: d="(\d+)")?[^>]*>([\s\S]*?)<\/p>/g;
+    while ((m = reNew.exec(t0))) cues.push({ s: m[1] / 1000, e: (+m[1] + (+m[2] || 0)) / 1000, t: clean(decode(m[3].replace(/<[^>]+>/g, ''))) });
+  }
+  return mergeShort(cues.filter(c => c.t));
 }
 
 const clean = s => s.replace(/\n/g, ' ').replace(/\s+/g, ' ').trim();

@@ -1,5 +1,5 @@
 // Service worker: giữ khung web để mở nhanh như app. Luôn ưu tiên bản mới từ mạng.
-const CACHE = 'nghehan-v7';
+const CACHE = 'nghehan-v8';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/videos.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -12,7 +12,7 @@ self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return; // YouTube, ảnh, font: để trình duyệt tự xử lý
   e.respondWith(
-    fetch(e.request).then(r => {
+    fetch(e.request, { cache: 'no-cache' }).then(r => {
       const copy = r.clone();
       caches.open(CACHE).then(c => c.put(e.request, copy));
       return r;

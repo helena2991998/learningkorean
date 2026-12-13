@@ -321,10 +321,21 @@ async function enableKoreanCaptions() {
   const ko = tracks.filter(t => /^ko/i.test(t.languageCode || ''));
   if (!ko.length) return { reason: 'no-korean' };
   const t = ko.find(x => x.kind !== 'asr') || ko[0];
+  // Ghi nhớ "luôn bật phụ đề" như khi người dùng bấm CC, để trình phát tải cả phụ đề tự động
+  try {
+    const now = Date.now();
+    localStorage.setItem('yt-player-sticky-caption', JSON.stringify({ data: 'true', expiration: now + 30 * 864e5, creation: now }));
+  } catch (_) {}
   try { p.mute(); } catch (_) {}
   try { p.playVideo(); } catch (_) {}
   try { p.loadModule('captions'); } catch (_) {}
-  await wait(1200);
+  await wait(600);
+  // Bấm nút CC trên trình phát nếu phụ đề chưa bật
+  try {
+    const b = document.querySelector('.ytp-subtitles-button');
+    if (b && b.getAttribute('aria-pressed') !== 'true') b.click();
+  } catch (_) {}
+  await wait(900);
   try {
     const list = p.getOption('captions', 'tracklist') || [];
     const m = list.find(x => x.languageCode === t.languageCode && (x.kind || '') === (t.kind || '')) || list.find(x => /^ko/i.test(x.languageCode || ''));

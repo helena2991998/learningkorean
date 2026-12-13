@@ -8,7 +8,43 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       .catch(err => reply({ ok: false, reason: 'error', message: 'Lỗi khi đọc phụ đề: ' + (err && err.message || err) }));
     return true; // trả lời bất đồng bộ
   }
+  if (msg && msg.type === 'translate') {
+    translateAll(msg.texts || [])
+      .then(out => reply({ ok: true, out }))
+      .catch(err => reply({ ok: false, message: 'Lỗi khi dịch: ' + (err && err.message || err) }));
+    return true;
+  }
 });
+
+// Dịch Hàn → Việt bằng Google Dịch, theo từng lô ~600 ký tự, giữ nguyên thứ tự câu.
+async function translateAll(texts) {
+  const out = new Array(texts.length).fill('');
+  const one = async q => {
+    const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=ko&tl=vi&dt=t&q=' + encodeURIComponent(q);
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('Google Dịch trả mã ' + r.status);
+    const j = await r.json();
+    return (j[0] || []).map(x => x[0] || '').join('');
+  };
+  let batch = [];
+  const flush = async () => {
+    if (!batch.length) return;
+    const joined = batch.map(b => texts[b].replace(/\n/g, ' ')).join('\n');
+    const res = (await one(joined)).split('\n').map(x => x.trim());
+    if (res.length === batch.length) batch.forEach((b, i) => { out[b] = res[i]; });
+    else for (const b of batch) { out[b] = (await one(texts[b])).trim(); await sleep(120); }
+    batch = [];
+    await sleep(250);
+  };
+  let len = 0;
+  for (let i = 0; i < texts.length; i++) {
+    if (len + texts[i].length > 600 && batch.length) { await flush(); len = 0; }
+    batch.push(i); len += texts[i].length + 1;
+  }
+  await flush();
+  return out;
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const isKo = t => /^ko(\b|-|$)/i.test(t.languageCode || '');
 const isAsr = t => t.kind === 'asr';

@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/app.css?v=9">
+<link rel="stylesheet" href="css/app.css?v=10">
 </head>
 <body>
 
@@ -29,9 +29,12 @@
         <svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="13" fill="var(--teal)"/><path d="M14 15h20M14 15v18h20" stroke="#fff" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="35.5" cy="13" r="3.4" fill="var(--red)"/></svg>
         <span><b>Nghe Hàn</b><small>듣기 연습 · B2–C1</small></span>
       </a>
+      <div class="top-btns">
+      <button class="icon-btn" id="openSettings" type="button" aria-label="Cài đặt AI"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.6L18 9l-4.2 1.4L12 15l-1.8-4.6L6 9l4.2-1.4z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg></button>
       <button class="ext-pill" id="extPill" type="button" aria-haspopup="dialog">
         <i class="dot"></i><span id="extPillText">Đang tìm tiện ích…</span>
       </button>
+      </div>
     </div>
   </header>
 
@@ -76,6 +79,7 @@
       <svg viewBox="0 0 24 24"><path d="M15 5 8 12l7 7"/></svg>
     </button>
     <div class="wbar-title"><b id="wTitle"></b><span id="wChannel"></span></div>
+    <button class="icon-btn" id="openSettings2" type="button" aria-label="Cài đặt AI"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   </div>
   <div class="wlayout">
     <div class="wleft">
@@ -85,23 +89,100 @@
         <p class="why" id="wWhy"></p>
       </div>
     </div>
-    <section class="wright" aria-label="Phụ đề">
-      <div class="cap-head">
-        <div>
-          <h2>Phụ đề tiếng Hàn</h2>
-          <p id="capState">—</p>
-        </div>
-        <label class="switch"><input type="checkbox" id="syncOn" checked><span></span>Đồng bộ</label>
+    <section class="wright" aria-label="Học với video">
+      <div class="modes" role="tablist" aria-label="Chế độ học">
+        <button type="button" role="tab" class="mode" data-mode="sub" aria-selected="true">
+          <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 12h4M13 12h4M7 15h7"/></svg>Xem phụ đề</button>
+        <button type="button" role="tab" class="mode" data-mode="type" aria-selected="false">
+          <svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4"/></svg>Gõ từ</button>
       </div>
-      <ol class="cues" id="cues"></ol>
-      <div class="cap-empty" id="capEmpty" hidden></div>
-      <div class="wctl">
-        <button class="ctl" id="prevCue" type="button"><svg viewBox="0 0 24 24"><path d="M6 5v14M18 6l-9 6 9 6z"/></svg>Câu trước</button>
-        <button class="ctl" id="loopCue" type="button" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M17 3l3 3-3 3M20 6H8a4 4 0 0 0-4 4v1M7 21l-3-3 3-3M4 18h12a4 4 0 0 0 4-4v-1"/></svg>Lặp câu</button>
-        <button class="ctl" id="nextCue" type="button"><svg viewBox="0 0 24 24"><path d="M18 5v14M6 6l9 6-9 6z"/></svg>Câu sau</button>
-        <label class="ctl file"><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>File phụ đề<input type="file" id="capFile" accept=".vtt,.srt,text/vtt"></label>
+
+      <!-- Chế độ Xem phụ đề -->
+      <div class="pane" id="paneSub">
+        <div class="cap-head">
+          <p id="capState">—</p>
+          <div class="opts">
+            <label class="switch"><input type="checkbox" id="viOn"><span></span>Tiếng Việt</label>
+            <label class="switch"><input type="checkbox" id="autoPause"><span></span>Tự dừng cuối câu</label>
+            <label class="switch"><input type="checkbox" id="syncOn" checked><span></span>Đồng bộ</label>
+            <label class="speed">Tốc độ <select id="speed"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="0.9">0.9×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option></select></label>
+          </div>
+        </div>
+        <ol class="cues" id="cues"></ol>
+        <div class="cap-empty" id="capEmpty" hidden></div>
+        <div class="wctl">
+          <button class="ctl" id="prevCue" type="button"><svg viewBox="0 0 24 24"><path d="M6 5v14M18 6l-9 6 9 6z"/></svg>Câu trước</button>
+          <button class="ctl" id="loopCue" type="button" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M17 3l3 3-3 3M20 6H8a4 4 0 0 0-4 4v1M7 21l-3-3 3-3M4 18h12a4 4 0 0 0 4-4v-1"/></svg>Lặp câu</button>
+          <button class="ctl" id="nextCue" type="button"><svg viewBox="0 0 24 24"><path d="M18 5v14M6 6l9 6-9 6z"/></svg>Câu sau</button>
+          <label class="ctl file"><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>File phụ đề<input type="file" id="capFile" accept=".vtt,.srt,text/vtt"></label>
+        </div>
+      </div>
+
+      <!-- Chế độ Gõ từ -->
+      <div class="pane" id="paneType" hidden>
+        <div class="ty-head">
+          <div><b id="tyProgress">—</b><span id="tySource">—</span></div>
+          <div class="ty-head-btns">
+            <button class="btn sm" type="button" id="tyList">Danh sách chỗ trống</button>
+            <button class="btn sm" type="button" id="tyAi">Chọn bằng AI</button>
+          </div>
+        </div>
+        <div class="ty-body" id="tyBody">
+          <div class="ty-ctx" id="tyCtx" lang="ko"></div>
+          <div class="ty-card" id="tyCard">
+            <div class="ty-sent" id="tySent" lang="ko"></div>
+            <div class="ty-tools">
+              <button class="btn sm" type="button" id="tyPlay"><svg viewBox="0 0 24 24"><path d="M7 5v14l12-7z"/></svg>Nghe câu</button>
+              <button class="btn sm" type="button" id="tySlow">Nghe chậm 0.75×</button>
+              <button class="btn sm" type="button" id="tyHint">Gợi ý</button>
+            </div>
+            <p class="ty-hintline" id="tyHintLine" hidden></p>
+            <form class="ty-form" id="tyForm" autocomplete="off">
+              <input id="tyInput" lang="ko" type="text" placeholder="Gõ cụm còn thiếu…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done">
+              <button class="btn primary2" type="submit" id="tyCheck">Kiểm tra</button>
+            </form>
+            <div class="ty-result" id="tyResult" hidden></div>
+            <div class="ty-actions">
+              <button class="btn sm ghost" type="button" id="tySkip">Bỏ qua</button>
+              <button class="btn sm ghost" type="button" id="tyReport">Báo lỗi câu</button>
+              <button class="btn sm" type="button" id="tyNext">Câu tiếp →</button>
+            </div>
+          </div>
+          <div class="cap-empty" id="tyEmpty" hidden></div>
+        </div>
       </div>
     </section>
+  </div>
+</div>
+
+<!-- ========== CÀI ĐẶT AI ========== -->
+<div class="sheet" id="setSheet" hidden role="dialog" aria-modal="true" aria-labelledby="setTitle">
+  <div class="sheet-card">
+    <button class="icon-btn close" type="button" data-close-sheet aria-label="Đóng"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    <h2 id="setTitle">Trợ lý AI (Gemini)</h2>
+    <p>Có khóa Gemini API, web dùng AI để <b>chọn cụm đáng học</b> cho chế độ Gõ từ và <b>dịch phụ đề</b> sát nghĩa hơn. Không có khóa, web vẫn dùng bộ từ điển cụm từ và Google Dịch (qua tiện ích).</p>
+    <ol class="steps">
+      <li>Đăng nhập <b>Gmail cá nhân</b> (không dùng email trường) tại <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.</li>
+      <li>Bấm <b>Create API key</b>, sao chép khóa (bắt đầu bằng <code>AIza…</code>).</li>
+      <li>Dán vào ô dưới đây rồi bấm <b>Lưu và kiểm tra</b>.</li>
+    </ol>
+    <form class="key-form" id="keyForm" autocomplete="off">
+      <input id="keyInput" type="password" placeholder="AIza…" autocomplete="off" spellcheck="false">
+      <button class="btn primary2" type="submit">Lưu và kiểm tra</button>
+    </form>
+    <p class="muted" id="keyState">Chưa có khóa.</p>
+    <p class="muted">Khóa chỉ lưu trong trình duyệt này, không đưa lên GitHub. Trên điện thoại cần dán khóa một lần nữa.</p>
+    <button class="btn sm ghost" type="button" id="keyClear">Xoá khóa</button>
+  </div>
+</div>
+
+<!-- ========== DANH SÁCH CHỖ TRỐNG ========== -->
+<div class="sheet" id="listSheet" hidden role="dialog" aria-modal="true" aria-labelledby="listTitle">
+  <div class="sheet-card wide">
+    <button class="icon-btn close" type="button" data-close-sheet aria-label="Đóng"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    <h2 id="listTitle">Các cụm được chọn để gõ</h2>
+    <p class="muted" id="listSub"></p>
+    <ol class="blist" id="blist"></ol>
   </div>
 </div>
 
@@ -124,7 +205,11 @@
 
 <div class="toast" id="toast" role="status" hidden></div>
 
-<script src="js/videos.js?v=9"></script>
-<script src="js/app.js?v=9"></script>
+<script src="js/videos.js?v=10"></script>
+<script src="js/lexicon.js?v=10"></script>
+<script src="js/ai.js?v=10"></script>
+<script src="js/sentences.js?v=10"></script>
+<script src="js/study.js?v=10"></script>
+<script src="js/app.js?v=10"></script>
 </body>
 </html>

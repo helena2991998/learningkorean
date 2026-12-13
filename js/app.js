@@ -85,14 +85,16 @@ window.addEventListener('message', e => {
   if (d.type === 'ready') { ext.on = true; ext.version = d.version || ''; renderExt(); return; }
   if (d.type === 'result' && ext.pending.has(d.reqId)) { ext.pending.get(d.reqId)(d.payload); ext.pending.delete(d.reqId); }
 });
-function askExt(videoId) {
+function askExt(type, payload, timeout = 60000) {
   return new Promise(res => {
     const reqId = ++ext.seq;
     ext.pending.set(reqId, res);
-    window.postMessage({ source: 'nghehan-app', type: 'getCaptions', reqId, videoId }, location.origin);
-    setTimeout(() => { if (ext.pending.has(reqId)) { ext.pending.delete(reqId); res({ ok: false, reason: 'timeout', message: 'Tiện ích không trả lời sau 60 giây.' }); } }, 60000);
+    window.postMessage(Object.assign({ source: 'nghehan-app', type, reqId }, payload), location.origin);
+    setTimeout(() => { if (ext.pending.has(reqId)) { ext.pending.delete(reqId); res({ ok: false, reason: 'timeout', message: 'Tiện ích không trả lời sau ' + Math.round(timeout / 1000) + ' giây.' }); } }, timeout);
   });
 }
+// so sánh phiên bản tiện ích, ví dụ extAtLeast('1.7.0')
+const extAtLeast = v => { const a = (ext.version || '0').split('.').map(Number), b = v.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0); } return true; };
 window.postMessage({ source: 'nghehan-app', type: 'ping' }, location.origin);
 setTimeout(() => { if (!ext.on) renderExt(); }, 1200);
 
@@ -106,7 +108,7 @@ function renderExt() {
 async function checkVideo(id, { quiet } = {}) {
   if (!ext.on) { openSheet(); return null; }
   checking.add(id); paintCard(id);
-  const r = await askExt(id);
+  const r = await askExt('getCaptions', { videoId: id });
   checking.delete(id);
   if (r && r.ok && Array.isArray(r.cues) && r.cues.length >= 3) {
     const cues = r.cues.map(c => ({ ...c, t: cleanCueText(c.t, c.s) })).filter(c => Number.isFinite(c.s) && c.t);
@@ -119,7 +121,7 @@ async function checkVideo(id, { quiet } = {}) {
     checks[id] = { status: r && r.reason === 'no-korean' ? 'none' : 'error', msg: (r && r.message) || 'Không đọc được phụ đề.', debug: r && r.debug, at: Date.now() };
   }
   saveChecks(); paintCard(id); updateBoard();
-  if (current === id) loadCaptionsIntoWatch();
+  if (window.NHStudy) NHStudy.onCaps(id);
   return r;
 }
 
@@ -300,69 +302,10 @@ document.addEventListener('keydown', e => {
   }
 });
 
-/* ---------------- màn xem video ---------------- */
-let current = null, player = null, cues = [], active = -1, loopIdx = -1, tick = null;
-
-async function openWatch(id) {
-  const v = VIDEOS.find(x => x.id === id);
-  if (!v) { location.hash = ''; return; }
-  current = id; active = -1; loopIdx = -1;
-  $('#explore').hidden = true; $('#watch').hidden = false; window.scrollTo(0, 0);
-  const m = meta[id] || {};
-  $('#wTitle').textContent = v.title;
-  $('#wChannel').textContent = m.author || v.channel;
-  const g = GROUPS.find(x => x.id === v.group);
-  $('#wTags').innerHTML = `<span class="tag lv">${esc(v.level)} · ước tính</span><span class="tag" lang="ko">${esc(g.ko)}</span>${m.dur ? `<span class="tag">${esc(fmt(m.dur))}</span>` : ''}`;
-  $('#wWhy').textContent = v.why || '';
-  $('#loopCue').setAttribute('aria-pressed', 'false');
-  loadCaptionsIntoWatch();
-  await loadYT();
-  if (current !== id) return;
-  if (player && player.loadVideoById) { player.loadVideoById(id); }
-  else {
-    player = new YT.Player('player', {
-      videoId: id,
-      playerVars: { playsinline: 1, rel: 0, modestbranding: 1, autoplay: 1, cc_load_policy: 0, origin: location.origin },
-      events: { onReady: e => { try { e.target.playVideo(); } catch {} }, onError: e => toast('YouTube báo lỗi phát video (mã ' + e.data + ').') }
-    });
-  }
-  clearInterval(tick); tick = setInterval(sync, 200);
-}
-function closeWatch() {
-  current = null; clearInterval(tick);
-  try { player && player.pauseVideo && player.pauseVideo(); } catch {}
-  $('#watch').hidden = true; $('#explore').hidden = false;
-  renderShelves(); updateBoard();
-}
-
-function loadCaptionsIntoWatch() {
-  const id = current, c = getCaps(id), list = $('#cues'), empty = $('#capEmpty');
-  if (hasCaps(id)) {
-    cues = c.cues;
-    $('#capState').textContent = (c.source === 'file' ? 'Từ file bạn nạp' : c.kind === 'manual' ? 'Do kênh đăng' : 'Tự động của YouTube') + ' · ' + cues.length + ' câu' +
-      (isReady(id) ? '' : ' · mới phủ khoảng ' + Math.round(capCover(id) * 100) + '%');
-    list.innerHTML = cues.map((q, i) => `<li class="cue" data-i="${i}"><time>${ts(q.s)}</time><p lang="ko">${esc(q.t)}</p></li>`).join('');
-    if (!isReady(id) && ext.on) list.insertAdjacentHTML('beforeend', '<li class="cue-more"><p>Phụ đề chưa đủ: ' + cues.length + ' câu, phủ khoảng ' + Math.round(capCover(id) * 100) + '% video.</p><button class="btn" type="button" id="reCheck">Đọc lại toàn bộ phụ đề</button>' + debugHTML(c.debug, c.method) + '</li>');
-    const rb = $('#reCheck'); if (rb) rb.onclick = () => { rb.disabled = true; rb.textContent = 'Đang đọc lại…'; checkVideo(id); };
-    list.hidden = false; empty.hidden = true;
-  } else {
-    cues = []; list.innerHTML = ''; list.hidden = true; empty.hidden = false;
-    const k = checks[id];
-    $('#capState').textContent = k ? (k.status === 'none' ? 'Video không có phụ đề Hàn' : 'Chưa đọc được') : 'Chưa kiểm tra';
-    empty.innerHTML = ext.on
-      ? `<p>${k ? esc(k.msg) : 'Web chưa đọc phụ đề Hàn của video này.'}</p><button class="btn" type="button" id="checkOne">Đọc phụ đề Hàn</button>`
-      : `<p>Video vẫn phát bình thường. Để hiện phụ đề Hàn có mốc thời gian, hãy cài tiện ích trên Chrome của Mac, hoặc nạp file <b>.vtt / .srt</b> bằng nút bên dưới.</p><button class="btn" type="button" id="howExt">Cách cài tiện ích</button>`;
-    if (k && k.debug) empty.insertAdjacentHTML('beforeend', debugHTML(k.debug));
-    const b1 = $('#checkOne'), b2 = $('#howExt');
-    if (b1) b1.onclick = () => { b1.disabled = true; b1.textContent = 'Đang đọc…'; checkVideo(id); };
-    if (b2) b2.onclick = openSheet;
-  }
-}
-
 // Thông tin kỹ thuật để gửi cho người sửa web khi phụ đề vẫn thiếu
-function debugHTML(d, method) {
+function debugHTML(d, method, id) {
   if (!d) return '';
-  const txt = 'Nghe Hàn debug · video ' + current + ' · ' + JSON.stringify(Object.assign({ via: method }, d));
+  const txt = 'Nghe Hàn debug · video ' + id + ' · ' + JSON.stringify(Object.assign({ via: method }, d));
   return '<details class="dbg"><summary>Chi tiết kỹ thuật</summary><code>' + esc(txt) + '</code><button class="btn" type="button" data-copy="' + esc(txt) + '">Sao chép</button></details>';
 }
 document.addEventListener('click', e => {
@@ -370,78 +313,16 @@ document.addEventListener('click', e => {
   navigator.clipboard.writeText(b.dataset.copy).then(() => toast('Đã sao chép.'), () => toast('Không sao chép được, hãy bôi đen để chép.'));
 });
 
-function findCue(t) {
-  let lo = 0, hi = cues.length - 1, ans = -1;
-  while (lo <= hi) { const mid = (lo + hi) >> 1; if (cues[mid].s <= t + 0.05) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
-  return ans;
-}
-function sync() {
-  if (!player || !player.getCurrentTime || !cues.length) return;
-  const t = player.getCurrentTime();
-  if (loopIdx >= 0) {
-    const c = cues[loopIdx], end = c.e || (cues[loopIdx + 1] ? cues[loopIdx + 1].s : c.s + 4);
-    if (t >= end || t < c.s - 0.5) { player.seekTo(c.s, true); return; }
-  }
-  const i = findCue(t);
-  if (i === active) return;
-  const list = $('#cues');
-  if (active >= 0 && list.children[active]) list.children[active].classList.remove('on');
-  active = i;
-  const el = list.children[i];
-  if (el) {
-    el.classList.add('on');
-    if ($('#syncOn').checked) {
-      const top = el.offsetTop - list.clientHeight * 0.3;
-      list.scrollTo({ top, behavior: 'smooth' });
-    }
-  }
-}
-function seekCue(i) {
-  if (!cues.length || !player) return;
-  i = Math.max(0, Math.min(cues.length - 1, i));
-  if (loopIdx >= 0) loopIdx = i;
-  player.seekTo(cues[i].s, true); player.playVideo && player.playVideo();
-}
-$('#cues').addEventListener('click', e => { const li = e.target.closest('.cue'); if (li) seekCue(+li.dataset.i); });
-$('#prevCue').onclick = () => seekCue((active > 0 ? active : 1) - 1);
-$('#nextCue').onclick = () => seekCue(active + 1);
-$('#loopCue').onclick = () => {
-  if (!cues.length) return toast('Cần có phụ đề để lặp từng câu.');
-  loopIdx = loopIdx >= 0 ? -1 : Math.max(0, active);
-  $('#loopCue').setAttribute('aria-pressed', String(loopIdx >= 0));
-  toast(loopIdx >= 0 ? 'Đang lặp câu hiện tại.' : 'Đã tắt lặp câu.');
-};
-$('#back').onclick = () => { history.length > 1 && location.hash.startsWith('#xem-') ? history.back() : (location.hash = ''); };
-
-// Nạp file phụ đề .vtt / .srt
-function parseSubs(text) {
-  const toSec = s => { const p = s.trim().replace(',', '.').split(':').map(Number); return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1]; };
-  const out = [];
-  for (const block of text.replace(/\r/g, '').split(/\n{2,}/)) {
-    const lines = block.split('\n'), k = lines.findIndex(l => l.includes('-->'));
-    if (k < 0) continue;
-    const [a, b] = lines[k].split('-->');
-    const t = lines.slice(k + 1).join(' ').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
-    const s = toSec(a), e = toSec(b.split(' ').filter(Boolean)[0] || '');
-    if (t && Number.isFinite(s)) out.push({ s, e: Number.isFinite(e) ? e : undefined, t });
-  }
-  return out.sort((x, y) => x.s - y.s);
-}
-$('#capFile').addEventListener('change', async e => {
-  const f = e.target.files[0]; e.target.value = '';
-  if (!f || !current) return;
-  const list = parseSubs(await f.text());
-  if (list.length < 3) return toast('File không có mốc thời gian hợp lệ (cần .vtt hoặc .srt).');
-  store.set('cap.' + current, { kind: 'file', lang: 'ko', source: 'file', cues: list, at: Date.now() });
-  delete checks[current]; saveChecks();
-  loadCaptionsIntoWatch(); toast('Đã nạp ' + list.length + ' câu phụ đề.');
-});
+// Dùng chung cho màn học (study.js)
+window.NH = { store, get meta() { return meta; }, saveMeta, get checks() { return checks; }, saveChecks,
+  getCaps, hasCaps, isReady, capCover, esc, fmt, ts, toast, ext, askExt, extAtLeast, checkVideo, loadYT,
+  debugHTML, openSheet, VIDEOS, GROUPS, cleanCueText };
 
 /* ---------------- điều hướng ---------------- */
 function route() {
   const h = location.hash.slice(1);
-  if (h.startsWith('xem-')) openWatch(h.slice(4));
-  else if (current) closeWatch();
+  if (h.startsWith('xem-')) NHStudy.open(h.slice(4));
+  else if (NHStudy.current()) { NHStudy.close(); renderShelves(); updateBoard(); }
 }
 window.addEventListener('hashchange', route);
 

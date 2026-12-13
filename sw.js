@@ -1,6 +1,6 @@
 // Service worker: giữ khung web để mở nhanh như app. Luôn ưu tiên bản mới từ mạng.
-const CACHE = 'nghehan-v9';
-const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/videos.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
+const CACHE = 'nghehan-v10';
+const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/videos.js', 'js/lexicon.js', 'js/ai.js', 'js/sentences.js', 'js/study.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
